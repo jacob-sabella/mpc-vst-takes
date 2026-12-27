@@ -55,14 +55,14 @@ bool Engine::covers(int l, int c) const {
 
 int Engine::newest() const {
     int best = -1;
-    for (int l = 0; l < kLanes; ++l) if (full(l) && (best < 0 || lanes_[l].number > lanes_[best].number)) best = l;
+    for (int l = 0; l < kTakes; ++l) if (full(l) && (best < 0 || lanes_[l].number > lanes_[best].number)) best = l;
     return best;
 }
 
 // A free lane, else the oldest take that is safely on the drive and not in the comp.
 int Engine::landing() const {
     int best = -1;
-    for (int l = 0; l < kLanes; ++l) {
+    for (int l = 0; l < limit_; ++l) {
         const int s = lanes_[l].st.load(std::memory_order_acquire);
         if (s == Ready || s == Empty || s == Trash) return l;
         if (s != Full || !replace_ || !lanes_[l].stored || !lanes_[l].closed || l == tail_) continue;
@@ -76,7 +76,7 @@ void Engine::land() {
     if (!landing_) return;
     const int v = landing(); if (v < 0) return;
     int z = 0; if (!pins_.compare_exchange_strong(z, -1)) return;          // someone is reading lanes: next block
-    Lane &t = lanes_[v], &x = lanes_[kLanes];
+    Lane &t = lanes_[v], &x = lanes_[kTakes];
     int s = t.st.load();
     if (s == Drop || s == Rec || !t.st.compare_exchange_strong(s, Rec)) { pins_ = 0; return; }
     if (s == Trash && undoLane_ == v) undoLane_ = -1;
@@ -84,18 +84,40 @@ void Engine::land() {
     t.from = x.from; t.to = x.to.load(); t.spb = x.spb; t.number = x.number;
     std::memcpy(t.pk, x.pk, sizeof t.pk);
     t.stored = false; t.closed = x.closed.load(); t.saved = false;
-    if (tail_ == kLanes) tail_ = v;
+    if (tail_ == kTakes) tail_ = v;
     t.st.store(Full, std::memory_order_release);
     x.st.store(x.buf ? Ready : Empty, std::memory_order_release);
-    landing_ = false; target_ = -1; sel_ = v;
+    landing_ = false; target_ = -1; sel_ = v; follow(v);
     if (!edited_) for (int c = 0; c < nCells_; ++c) if (covers(v, c)) comp_[c] = v + 1;
     pins_ = 0;
 }
 
+int Engine::usedFrames() const {
+    int l = kTakes - 1;
+    while (l >= kLanes && l != rec_ && !full(l)) --l;
+    return l / kLanes + 1;
+}
+
+void Engine::setView(int f) {
+    if (f < 0 || f >= kFrames || f == view_) return;
+    view_ = f;
+    if (inView(sel_) >= 0) return;                 // DELETE must act on a take that can be seen
+    int best = -1;
+    for (int l = f * kLanes; l < (f + 1) * kLanes; ++l) if (full(l) && (best < 0 || lanes_[l].number > lanes_[best].number)) best = l;
+    if (best >= 0) sel_ = best;
+}
+
+void Engine::follow(int take) {
+    const int f = take / kLanes;
+    if (f != recFrame_ && view_ == recFrame_) view_ = f;           // looking at another frame: stay there
+    recFrame_ = f;
+}
+
 void Engine::begin(int pos, int len) {
     const int need = len + tailFrames(sr_);
-    for (int l = 0; l <= kLanes; ++l) {
-        if (l == kLanes && (landing_ || (target_ = landing()) < 0)) break;
+    for (int l = 0; l <= kTakes; ++l) {
+        if (l == limit_) l = kTakes;
+        if (l == kTakes && (!replace_ || landing_ || (target_ = landing()) < 0)) break;
         Lane& t = lanes_[l];
         if (t.st.load(std::memory_order_acquire) != Ready) continue;
         int e = Ready;                             // the worker may be taking it back at this moment
@@ -104,6 +126,7 @@ void Engine::begin(int pos, int len) {
         t.from = pos; t.to = pos; t.spb = spb_; t.closed = false;
         std::memset(t.pk, 0, sizeof t.pk);
         rec_ = l; recPeak_ = 0; starved_ = false;
+        if (l < kTakes) follow(l);
         return;
     }
     starved_ = true;
@@ -123,7 +146,7 @@ void Engine::finish(int len, bool wrapped) {
     if (recPeak_ < thr_ || got < std::min((double)len, cellBeats_ * t.spb) * 0.9) { t.st.store(Ready, std::memory_order_release); return; }
     t.number = ++count_;
     sessBeats_ = beats_;
-    if (l == kLanes) {
+    if (l == kTakes) {
         endTail();
         t.closed.store(!wrapped, std::memory_order_release); if (wrapped) tail_ = l;
         landing_ = true; land();
@@ -151,7 +174,7 @@ void Engine::dropAll() {
         if (s == Rec || s == Full || s == Trash) { int e = s; l.st.compare_exchange_strong(e, Drop); }
     }
     for (auto& c : comp_) c = 0;
-    for (auto& g : g_) g = 0;
+    silence(); view_ = 0; recFrame_ = 0;
     edited_ = false; count_ = 0; sessBeats_ = 0;
 }
 
@@ -179,13 +202,17 @@ float Engine::laneSample(int l, double beat, double past, int nudge, int ch) con
 
 void Engine::process(const float* inL, const float* inR, float* outL, float* outR, int n, const Input& in) {
     now_ += n;
-    thr_ = in.threshold; replace_.store(in.replace, std::memory_order_relaxed);
+    thr_ = in.threshold; replace_.store(in.replace && !in.frames, std::memory_order_relaxed);
+    const int used = usedFrames();
+    limit_ = in.frames ? kTakes : used * kLanes;
+    if (view_ >= used) view_ = used - 1;           // its takes were deleted, or a silent pass had opened it
+    if (recFrame_ >= used) recFrame_ = used - 1;
     if (flush_.load(std::memory_order_acquire)) { dropAll(); flush_.store(false, std::memory_order_release); }
     if (apply_.load(std::memory_order_acquire)) {
         for (int c = 0; c < kCells; ++c) comp_[c] = loadComp_[c];
         count_ = loadCount_; edited_ = loadEdited_; beats_ = loadBeats_; sessBeats_ = loadBeats_;
         if (beats_ > 0) layout(beats_);
-        sel_ = newest();
+        sel_ = newest(); view_ = loadView_; recFrame_ = usedFrames() - 1;
         apply_.store(false, std::memory_order_release);
     }
 
@@ -214,7 +241,7 @@ void Engine::process(const float* inL, const float* inR, float* outL, float* out
     const int count = recOn && in.countBeats > 0 ? std::min(period, (int)std::lround(in.countBeats * spb_)) : 0;
     if (!recOn) counted_ = begin_ = false;
     land();
-    if (rec_ == kLanes) target_ = landing();
+    if (rec_ == kTakes) target_ = landing();
     if (was_ && !run) { finish(len_, false); endTail(); tailLane_ = -1; playhead_ = 0; }
     if (rec_ >= 0 && (!recOn || std::fabs(lanes_[rec_].spb - spb_) > 1e-6)) finish(len_, false);
 
@@ -262,7 +289,9 @@ void Engine::process(const float* inL, const float* inR, float* outL, float* out
                 tailLane_ = (!was && k >= 0 && full(k)) ? k : -1; tailCell_ = lastCell;
                 next();
                 headRamp_ = 0;
-                for (int j = 0; j < kLanes; ++j) g_[j] = (rec_ < 0 && comp_[0] == j + 1 && full(j)) ? 1.0f : 0.0f;
+                silence();
+                const int first = comp_[0].load(std::memory_order_relaxed) - 1;
+                if (rec_ < 0 && first >= 0 && full(first)) { sound(first); g_[first] = 1; }
             }
             if (rec_ >= 0) {
                 Lane& t = lanes_[rec_];
@@ -295,14 +324,16 @@ void Engine::process(const float* inL, const float* inR, float* outL, float* out
             }
             const int want = rec_ >= 0 || !inside || counting ? 0 : comp_[cell].load(std::memory_order_relaxed);
             const float head = headRamp_ < kFade ? (float)headRamp_ / kFade : 1.0f;
-            for (int j = 0; j < kLanes; ++j) {
+            if (want && full(want - 1)) sound(want - 1);
+            for (int a = 0; a < sounding_; ++a) {
+                const int j = act_[a];
                 const bool on = want == j + 1 && full(j);
                 if (on) { audible = true; g_[j] = std::min(1.0f, g_[j] + step); }
                 else if (g_[j] > 0) g_[j] = full(j) ? std::max(0.0f, g_[j] - step) : 0.0f;
                 if (g_[j] > 0) {
                     cl += g_[j] * head * laneSample(j, cell * cellBeats_, inCell, nudge, 0);
                     cr += g_[j] * head * laneSample(j, cell * cellBeats_, inCell, nudge, 1);
-                }
+                } else if (!on) { on_[j] = false; act_[a--] = act_[--sounding_]; }
             }
             if (headRamp_ < kFade) {
                 if (tailLane_ >= 0 && full(tailLane_)) {
@@ -313,7 +344,7 @@ void Engine::process(const float* inL, const float* inR, float* outL, float* out
                 ++headRamp_;
             }
             ++pos_;
-        } else for (auto& g : g_) g = 0;
+        } else silence();
         const bool live = !run || rec_ >= 0 || counting || (in.rec && pos_ > len_) || in.monitor == MonBoth || (in.monitor == MonAuto && (!audible || in.rec));
         gLive_ = live ? std::min(1.0f, gLive_ + step) : std::max(0.0f, gLive_ - step);
         outL[i] = gLive_ * l + in.compGain * cl + beep;
@@ -327,27 +358,34 @@ void Engine::process(const float* inL, const float* inR, float* outL, float* out
 }
 
 bool Engine::pickCell(int c, int l) {
-    if (c < 0 || c >= nCells_ || l < 0 || l >= kLanes || !full(l) || !covers(l, c)) return false;
+    if (c < 0 || c >= nCells_ || l < 0 || l >= kLanes) return false;
+    l += view_ * kLanes;
+    if (!full(l) || !covers(l, c)) return false;
     comp_[c] = l + 1; edited_ = true; sel_ = l;
     return true;
 }
 
 void Engine::pickLane(int l) {
-    if (l < 0 || l >= kLanes || !full(l)) return;
+    if (l < 0 || l >= kLanes) return;
+    l += view_ * kLanes;
+    if (!full(l)) return;
     sel_ = l; edited_ = false;                     // a whole take again: the next recording takes over, as at the start
     for (int c = 0; c < nCells_; ++c) if (covers(l, c)) comp_[c] = l + 1;
 }
 
 void Engine::deleteLane() {
-    if (sel_ < 0 || !full(sel_)) return;
+    if (inView(sel_) < 0 || !full(sel_)) return;
+    if (undoLane_ >= 0) { int e = Trash; lanes_[undoLane_].st.compare_exchange_strong(e, Drop); }   // only the last one can come back
     const int l = sel_;
     if (tail_ == l) endTail();
     for (int c = 0; c < kCells; ++c) undoComp_[c] = comp_[c];
     lanes_[l].st.store(Trash, std::memory_order_release);
-    undoLane_ = l; undoBeats_ = sessBeats_; sel_ = newest();
+    undoLane_ = l; undoBeats_ = sessBeats_; sel_ = -1;
+    for (int j = view_ * kLanes; j < (view_ + 1) * kLanes; ++j) if (full(j) && (sel_ < 0 || lanes_[j].number > lanes_[sel_].number)) sel_ = j;
+    if (sel_ < 0) sel_ = newest();
     for (int c = 0; c < kCells; ++c) if (comp_[c] == l + 1) {
         int best = -1;
-        for (int j = 0; j < kLanes; ++j) if (full(j) && covers(j, c) && (best < 0 || lanes_[j].number > lanes_[best].number)) best = j;
+        for (int j = 0; j < kTakes; ++j) if (full(j) && covers(j, c) && (best < 0 || lanes_[j].number > lanes_[best].number)) best = j;
         comp_[c] = best + 1;
     }
     if (sel_ < 0) { edited_ = false; if (rec_ < 0) sessBeats_ = 0; }
@@ -360,7 +398,7 @@ void Engine::undoDelete() {
     const double now = sessBeats_;
     if ((now <= 0 || now == undoBeats_) && lanes_[undoLane_].st.compare_exchange_strong(e, Full)) {
         for (int c = 0; c < kCells; ++c) comp_[c] = undoComp_[c];
-        sel_ = undoLane_; sessBeats_ = undoBeats_;
+        sel_ = undoLane_; view_ = sel_ / kLanes; sessBeats_ = undoBeats_;
         if (beats_ != undoBeats_) { beats_ = undoBeats_; layout(beats_); }
     }
     undoLane_ = -1;
@@ -372,6 +410,7 @@ void Engine::clear() {
 }
 
 int Engine::sliceFrame(int l, int i) const {
+    l += view_ * kLanes;
     const Lane& t = shown(l);
     const int s = t.st.load(std::memory_order_acquire), c = i / 2;
     if (c >= nCells_ || (s != Full && s != Rec) || (s == Rec ? c > recCell_ : !covers(l, c))) return 0;
@@ -384,6 +423,7 @@ int Engine::sliceFrame(int l, int i) const {
 }
 
 int Engine::laneFrame(int l) const {
+    l += view_ * kLanes;
     const int s = shown(l).st.load(std::memory_order_acquire);
     return s == Rec ? 3 : s == Full ? (l == sel_ ? 2 : 1) : 0;
 }
@@ -391,9 +431,9 @@ int Engine::laneFrame(int l) const {
 void Engine::status(int& code, int& number) const {
     number = 0;
     int k = 0; bool room = false;
-    for (int l = 0; l < kLanes; ++l) {
+    for (int l = 0; l < kTakes; ++l) {
         const int s = lanes_[l].st.load(std::memory_order_acquire);
-        if (s == Full) ++k; else room = true;
+        if (s == Full) ++k; else if (l < limit_) room = true;
     }
     room = room || landing() >= 0;
     Engine* self = const_cast<Engine*>(this);
@@ -545,10 +585,10 @@ std::string Engine::saveState() {
     std::lock_guard<std::mutex> g(mu_);
     if (hasPending_ || loading_) return pending_;             // saved again before the takes were read back
     std::ostringstream o; o.precision(17);
-    o << "TAKES1\nsession " << session_ << "\nbeats " << sessBeats_.load() << "\ncount " << count_ << "\nedited " << edited_ << "\ncomp";
+    o << "TAKES1\nsession " << session_ << "\nbeats " << sessBeats_.load() << "\ncount " << count_ << "\nedited " << edited_ << "\nframe " << view_ << "\ncomp";
     for (auto& c : comp_) o << ' ' << c.load();
     o << '\n';
-    for (int i = 0; i < kLanes; ++i) {
+    for (int i = 0; i < kTakes; ++i) {
         const Lane& l = lanes_[i];
         if (full(i) && l.stored) o << "lane " << i << ' ' << l.number << ' ' << l.from << ' ' << l.spb << ' ' << l.file << '\n';
     }
@@ -565,8 +605,8 @@ void Engine::doLoad() {
     std::string s; { std::lock_guard<std::mutex> g(mu_); s = pending_; hasPending_ = false; }
     std::istringstream f(s); std::string line, session; bool missing = false;
     for (auto& c : loadComp_) c = 0;
-    loadCount_ = 0; loadBeats_ = 0; loadEdited_ = false;
-    bool have[kLanes] = {};
+    loadCount_ = 0; loadView_ = 0; loadBeats_ = 0; loadEdited_ = false;
+    bool have[kTakes] = {};
     std::getline(f, line);
     while (std::getline(f, line)) {
         std::istringstream w(line); std::string k; w >> k;
@@ -574,11 +614,12 @@ void Engine::doLoad() {
         else if (k == "beats") w >> loadBeats_;
         else if (k == "count") w >> loadCount_;
         else if (k == "edited") w >> loadEdited_;
-        else if (k == "comp") { for (auto& c : loadComp_) { w >> c; if (!w || c < 0 || c > kLanes) c = 0; } }
+        else if (k == "comp") { for (auto& c : loadComp_) { w >> c; if (!w || c < 0 || c > kTakes) c = 0; } }
+        else if (k == "frame") { w >> loadView_; if (!w || loadView_ < 0 || loadView_ >= kFrames) loadView_ = 0; }
         else if (k == "lane") {
             int i = -1, num = 0, from = 0; double spb = 0; std::string file;
             w >> i >> num >> from >> spb; std::getline(w >> std::ws, file);
-            if (i < 0 || i >= kLanes || from < 0 || from > 1 << 24 || !(spb > 1) || file.find("..") != std::string::npos) continue;
+            if (i < 0 || i >= kTakes || from < 0 || from > 1 << 24 || !(spb > 1) || file.find("..") != std::string::npos) continue;
             Lane& l = lanes_[i]; if (l.st != Empty) continue;
             int n = 0; float* x = nullptr;
             for (const auto& b : bases()) if ((x = readTake(b + "/" + file, n))) break;
@@ -600,8 +641,8 @@ void Engine::doLoad() {
         }
     }
     bool any = false;
-    for (int i = 0; i < kLanes; ++i) { any |= have[i]; if (!have[i]) for (auto& c : loadComp_) if (c == i + 1) c = 0; }
-    if (!any) loadBeats_ = 0;
+    for (int i = 0; i < kTakes; ++i) { any |= have[i]; if (!have[i]) for (auto& c : loadComp_) if (c == i + 1) c = 0; }
+    if (!any) { loadBeats_ = 0; loadView_ = 0; }
     { std::lock_guard<std::mutex> g(mu_); session_ = session; }
     apply_.store(true, std::memory_order_release);
     if (missing) say(StMissing);
@@ -635,8 +676,8 @@ bool Engine::step() {
         int ready = 0; Lane* slot = nullptr; Lane* trash = nullptr;
         for (auto& l : lanes_) {
             const int s = l.st.load(std::memory_order_acquire);
-            const bool spare = &l == &lanes_[kLanes];
-            if (spare && !replace_) continue;
+            const bool spare = &l == &lanes_[kTakes];
+            if (spare ? !replace_ : &l - lanes_ >= limit_) { int e = Ready; if (l.st.compare_exchange_strong(e, Drop)) did = true; continue; }
             if (s == Ready && l.cap < want) { int e = Ready; l.st.compare_exchange_strong(e, Drop); return true; }   // the loop grew
             if (s == Ready) ++ready;
             if (s == Empty && !slot && !(spare && trash)) slot = &l;

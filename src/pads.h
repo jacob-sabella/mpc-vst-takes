@@ -2,7 +2,7 @@
 // with one too old to mute pads, everything here does nothing.
 // SPDX-License-Identifier: MIT
 //
-//   13 REC     14 COMP    15 -       16 pads back to MPC
+//   13 REC     14 COMP    15 FRAME   16 pads back to MPC
 //    9 DELETE  10 UNDO    11 CLEAR   12 SAVE COMP
 //    5 to 8: lanes 5 to 8
 //    1 to 4: lanes 1 to 4
@@ -20,7 +20,7 @@ namespace takes {
 
 class Pads {
 public:
-    enum { Delete = 8, Undo, Clear, Save, RecPad, Comp, Spare, Off };
+    enum { Delete = 8, Undo, Clear, Save, RecPad, Comp, Frame, Off };
     enum Note { None, NeedAddin, CompOn, CompStopped, CompOff, Filled };
     struct Actions { bool rec = false, off = false, save = false; Note note = None; };   // for the plugin to carry out
 
@@ -87,6 +87,7 @@ private:
             case Save:   a.save = true; break;
             case RecPad: a.rec = !a.rec; break;
             case Comp:   compMode_ = !compMode_; held_ = -1; a.note = compMode_ ? CompOn : CompOff; break;
+            case Frame:  e.setView((e.view() + 1) % e.usedFrames()); held_ = -1; break;
             case Off:    a.off = true; break;
             default: break;
         }
@@ -114,15 +115,15 @@ private:
         const uint32_t red = led(t.rec);
         auto button = [&](int lane, int level) { return dim(led(t.lane[lane]), level); };
         const bool blink = (now_ / (int64_t)(sr / 4)) & 1;
-        const bool recording = e.recordingLane() >= 0, playing = e.playhead() > 0;
+        const bool recording = e.recording(), playing = e.playhead() > 0;
         uint32_t c[16] = {};
-        bool any = false; uint32_t used = 0;
+        const bool any = e.anyTake(); uint32_t used = 0;
         for (int i = 0; i < e.cells(); ++i) if (e.comp(i)) used |= 1u << (e.comp(i) - 1);
         const int loud = playing ? e.soundingLane() : e.selectedLane();
         for (int l = 0; l < kLanes; ++l) {
             const int f = e.laneFrame(l);          // 0 empty, 1 take, 2 selected, 3 recording
             if (f == 3) c[l] = red;
-            else if (f) { any = true; c[l] = l == loud ? led(t.lane[l]) : dim(led(t.lane[l]), used >> l & 1 ? 170 : 110); }
+            else if (f) { c[l] = l == loud ? led(t.lane[l]) : dim(led(t.lane[l]), used >> l & 1 ? 170 : 110); }
         }
         c[Delete] = e.selectedLane() >= 0 ? button(kDeleteColour, 210) : 0;
         c[Undo] = e.canUndo() ? button(kUndoColour, 256) : 0;
@@ -130,6 +131,7 @@ private:
         c[Save] = any ? button(kSaveColour, 210) : 0;
         c[RecPad] = recording ? red : rec ? (blink ? red : dim(red, 48)) : dim(red, 170);
         c[Comp] = compMode_ ? 0xffffff : any ? 0x808080 : 0;
+        c[Frame] = e.usedFrames() > 1 ? 0x808080 : 0;
         c[Off] = button(kPadsColour, 170);
         api_->set_all(c_, c);
     }

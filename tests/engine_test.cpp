@@ -41,6 +41,27 @@ static auto level = [](int, int pass) { return 0.1f * (pass % 8 + 1); };      //
 int main() {
     Engine::pollUs = 300;
     char dir[] = "/tmp/takes-test-XXXXXX"; if (!mkdtemp(dir)) return 1; setenv("TAKES_DIR", dir, 1);
+    { // frames: the ninth take opens the next frame, the comp takes parts from any of them, and a project keeps them
+        Rig r; r.beats = 1; r.in.frames = true; r.rec(true); r.run(8 * r.len() + 256, level); CHECK(r.e.usedFrames() == 2); CHECK(r.e.view() == 1); CHECK(r.e.laneFrame(0) == 3);
+        r.e.setView(0); CHECK(r.e.laneFrame(0) == 1); r.run(9 * r.len(), level); r.rec(false); r.run(256, level);
+        auto all = [](Engine& e) { int n = 0; for (int l = 0; l < kTakes; ++l) n += e.lane(l).st == Full; return n; };
+        CHECK(all(r.e) == 17); CHECK(count(r.e) == 8); CHECK(r.e.usedFrames() == 3); CHECK(r.e.view() == 0);                 // looking at another frame: left alone
+        CHECK(r.e.compTake(0) == 17); CHECK(r.e.comp(0) == 0); r.stop(); r.settle();
+        const int C = r.e.cells(), c = r.len() / C; CHECK(r.e.pickCell(1, 2)); CHECK(r.e.comp(1) == 3); r.e.setView(1); CHECK(r.e.comp(1) == 0); CHECK(r.e.pickCell(2, 4)); CHECK(r.e.compTake(2) == 13);
+        auto quiet = [](int, int) { return 0.0f; }; r.t = 0; r.run(256, quiet); r.run(r.len() - 256, quiet); r.out.insert(r.out.begin(), 256, 0.0f);
+        CHECK(near(r.out[c / 2], 0.1f)); CHECK(near(r.out[c + c / 2], 0.3f)); CHECK(near(r.out[2 * c + c / 2], 0.5f)); CHECK(near(r.out[3 * c + c / 2 - 1], 0.1f) || C < 4); CHECK(r.jump < 0.02f);
+        r.stop(); r.e.pickCell(2, 4); r.e.deleteLane(); CHECK(all(r.e) == 16); CHECK(r.e.compTake(2) == 17); r.e.undoDelete(); CHECK(all(r.e) == 17); CHECK(r.e.compTake(2) == 13);
+        r.e.setView(2); CHECK(r.e.selectedLane() == 0); r.e.deleteLane(); r.quiet(); CHECK(r.e.usedFrames() == 2); CHECK(r.e.view() == 1);   // an empty last frame goes away
+        r.settle(); const std::string s = r.e.saveState(); Rig q; q.in.frames = true; q.beats = 1; q.e.loadState(s); q.settle(); CHECK(all(q.e) == 16); CHECK(q.e.view() == 1); CHECK(q.e.compTake(2) == 13); CHECK(q.e.saveState() == s);
+        q.t = 0; q.run(q.len(), quiet); CHECK(near(q.out[c + c / 2], 0.3f)); CHECK(near(q.out[2 * c + c / 2], 0.5f));
+        const std::string old = r.e.lane(0).file; r.in.frames = false; r.t = 0; r.rec(true); r.run(r.len() + 256, level); r.rec(false); r.run(256, level); r.stop(); r.settle();
+        CHECK(all(r.e) == 16); CHECK(r.e.lane(0).file != old);                                                          // Replace: the oldest of all frames goes, no new frame
+    }
+    { // frames: silent passes open none, the view follows the next take; all of them full: recording stops there
+        Rig r; r.beats = 0.5; r.in.frames = true; r.rec(true); r.run(8 * r.len(), level); r.run(3 * r.len() + 256, [](int, int) { return 0.0f; }); CHECK(r.e.view() == 1);
+        r.stop(); r.quiet(); CHECK(r.e.usedFrames() == 1); CHECK(r.e.view() == 0); r.t = 0; r.run(r.len() + 256, level); CHECK(r.e.view() == 1); CHECK(r.e.usedFrames() == 2);
+        r.run(60 * r.len(), level); int n = 0; for (int l = 0; l < kTakes; ++l) n += r.e.lane(l).st == Full; CHECK(n == 64); CHECK(r.e.allFull()); CHECK(!r.e.recording());
+    }
     { // three passes make three takes; the newest plays; cells comp; crossfades do not click
         Rig r; r.rec(true); r.run(3 * r.len() + 128, level); r.rec(false); r.run(128, level); CHECK(count(r.e) == 3);
         r.t = 0; r.run(r.len(), [](int, int) { return 0.05f; });
@@ -168,7 +189,7 @@ int main() {
                 case 6: if (rand() % 8 == 0) { r.e.clear(); r.e.clear(); } break; case 7: r.e.saveComp(); break;
                 case 8: r.beats = 1 << rand() % 3; break; case 9: r.in.bpm = 60 + rand() % 140; break; case 10: r.block = 1 + rand() % 512; break;
                 case 11: if (rand() % 6 == 0) r.e.loadState(r.e.saveState()); break;
-                case 12: r.in.nudgeMs = rand() % 51; r.in.replace = rand() % 4; r.in.countBeats = rand() % 3 ? 0 : 1 + rand() % 4; break; default: r.e.pickCell(rand() % 16, rand() % 8);
+                case 12: r.in.nudgeMs = rand() % 51; r.in.replace = rand() % 4; r.in.frames = rand() % 2; r.e.setView(rand() % 3); r.in.countBeats = rand() % 3 ? 0 : 1 + rand() % 4; break; default: r.e.pickCell(rand() % 16, rand() % 8);
             }
             r.run(rand() % 9000, level);
             for (float x : r.out) if (!(std::fabs(x) < 3)) { CHECK(false); break; }

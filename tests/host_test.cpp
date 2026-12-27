@@ -21,7 +21,7 @@ static VstIntPtr host(AEffect*, VstInt32 op, VstInt32 i, VstIntPtr, void*, float
     return 0;
 }
 #define CHECK(c) do { if (!(c)) { ++fails; std::printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
-enum { LENGTH = 2, START, LEAD, COUNTIN = 7, FULLSTOP, PADS, THEME, REC, DEL, UNDO, CLEAR, SAVE, PICK, STATUS, INFO, PLAY, COMP, BARS = 300, EDIT, TAP, PAGE, FOLLOW, HEAD, UNTIL, RANGE, HINT, BAR, PARAMS = BAR + 16 };
+enum { LENGTH = 2, START, LEAD, COUNTIN = 7, FULLSTOP, PADS, THEME, REC, DEL, UNDO, CLEAR, SAVE, PICK, STATUS, INFO, PLAY, COMP, BARS = 300, EDIT, TAP, PAGE, FOLLOW, HEAD, UNTIL, RANGE, HINT, BAR, WHENFULL = BAR + 16, PREV, NEXT, FRAME, GUIDETAP, GUIDE, PARAMS = GUIDE + 16 };
 // A stand-in for the MPC Pads addin: the plugin finds it by name, as on the device.
 static std::vector<mpc_pads_event> padEvents; static uint32_t lights[16], padOwner[16], padMuted = 0; static int padClients = 0;
 extern "C" { __attribute__((visibility("default"))) extern const mpc_pads_api mpc_pads_api_fake __asm__("mpc_pads_api"); }
@@ -125,10 +125,21 @@ int main(int argc, char** argv) {
         Mpc old(make); old.tap(LENGTH, 5 / 10.0f); old.tap(START, 9 / 128.0f); old.run(256, false, 0); CHECK(old.text(BARS) == "6 Bars"); CHECK(old.text(LENGTH) == "MPC Loop"); CHECK(old.text(RANGE) == "BARS 9-14");   // a 1.0 project
     }
     {   // Stop at 8 switches REC off after the eighth take; without it recording goes on
-        Mpc m(make); m.beats = 4; m.tap(FULLSTOP, 1); m.run(1280, false, 0); CHECK(m.text(FULLSTOP) == "On"); m.tap(REC, 1); m.run(22050, false, 0); usleep(150000); m.run(9 * m.loop(), true, 0.7f);
-        CHECK(m.e->getParameter(m.e, REC) == 0); m.run(4 * 44100, false, 0); CHECK(m.text(STATUS) == "8 TAKES"); m.tap(REC, 1); m.run(256, false, 0); CHECK(m.e->getParameter(m.e, REC) == 0); CHECK(m.text(STATUS) == "8 TAKES: DELETE ONE FOR MORE");
-        m.tap(FULLSTOP, 0); m.tap(REC, 1); m.run(22050, false, 0); usleep(150000); m.t = 0; m.run(m.loop() / 2, true, 0.7f); CHECK(m.text(STATUS) == "RECORDING TAKE 9");
+        Mpc m(make); m.beats = 4; m.tap(FULLSTOP, 1); m.run(1280, false, 0); CHECK(m.text(WHENFULL) == "Stop"); CHECK(m.text(FULLSTOP) == "Off");   // a 1.0 project had "Stop at 8"
+        m.tap(REC, 1); m.run(22050, false, 0); usleep(150000); m.run(9 * m.loop(), true, 0.7f);
+        CHECK(m.e->getParameter(m.e, REC) == 0); m.run(4 * 44100, false, 0); CHECK(m.text(STATUS) == "8 TAKES"); m.tap(REC, 1); m.run(256, false, 0); CHECK(m.e->getParameter(m.e, REC) == 0); CHECK(m.text(STATUS) == "FULL: DELETE ONE FOR MORE");
+        m.tap(WHENFULL, 0.5f); m.tap(REC, 1); m.run(22050, false, 0); usleep(150000); m.t = 0; m.run(m.loop() / 2, true, 0.7f); CHECK(m.text(STATUS) == "RECORDING TAKE 9");
         m.tap(REC, 0); m.run(5 * 44100, false, 0); m.tap(COUNTIN, 0.5f); m.tap(REC, 1); m.t = 0; m.run(m.loop() / 8, true, 0.7f); CHECK(m.text(COUNTIN) == "1 Bar"); CHECK(m.text(STATUS) == "RECORDING IN 4");
+    }
+    {   // frames: the ninth take opens another eight lanes, the guide shows which frame each cell comes from, and a tap goes there
+        Mpc m(make); m.beats = 4; m.run(1280, false, 0); CHECK(m.text(FRAME) == ""); m.tap(REC, 1); m.run(22050, false, 0); usleep(150000); m.run(5 * m.loop(), true, 0.7f); CHECK(m.text(FRAME) == ""); CHECK(m.text(GUIDE) == "");
+        m.run(5 * m.loop(), true, 0.7f); m.tap(REC, 0); m.run(5 * 44100, false, 0); CHECK(m.text(STATUS) == "10 TAKES" || m.text(STATUS) == "11 TAKES"); CHECK(m.text(FRAME) == "FRAME 2/2"); CHECK(m.text(GUIDE + 3) == "2");
+        const int lanes = COMP + 16; CHECK(m.text(lanes) == "9"); m.tap(PREV, 1); m.run(44100, false, 0); CHECK(m.text(FRAME) == "FRAME 1/2"); CHECK(m.text(lanes) == "1"); CHECK(m.e->getParameter(m.e, PREV) == 0);
+        auto lane = [&](int c) { return (int)std::lround(m.e->getParameter(m.e, COMP + c) * 8); }; CHECK(lane(3) == 0);
+        const float other = m.e->getParameter(m.e, GUIDE + 5); m.tap(COMP + 5, 4 / 8.0f); m.tap(COMP + 6, 2 / 8.0f); m.run(44100, false, 0); CHECK(lane(5) == 4 && lane(6) == 2); CHECK(m.text(GUIDE + 5) == "1"); CHECK(m.text(GUIDE + 4) == "2");
+        CHECK((int)(other * 385 + 0.01f) > 192); CHECK((int)(m.e->getParameter(m.e, GUIDE + 5) * 385 + 0.01f) == 4); dump(m, argc > 2 ? std::string(argv[2]) + ".frames" : "");
+        m.tap(GUIDETAP, 5 / 16.0f); m.run(44100, false, 0); CHECK(m.text(FRAME) == "FRAME 2/2"); CHECK(lane(5) == 0 && lane(4) != 0); CHECK(m.e->getParameter(m.e, GUIDETAP) == 0);
+        m.tap(NEXT, 1); m.run(256, false, 0); CHECK(m.text(FRAME) == "FRAME 2/2"); m.tap(CLEAR, 1); m.run(256, false, 0); m.tap(CLEAR, 1); m.run(44100, false, 0); CHECK(m.text(FRAME) == ""); CHECK(m.text(GUIDE + 5) == "");
     }
     {   // everything from the pads: record, choose takes, comp by holding, delete, undo, hand the pads back
         for (auto& o : padOwner) o = 0;
@@ -148,6 +159,9 @@ int main(int argc, char** argv) {
             CHECK(two.e->getParameter(two.e, PADS) == 1); CHECK(m.e->getParameter(m.e, PADS) == 0); CHECK(padOwner[0] != 0); }     // the last one asked has them
         m.tap(PADS, 1); m.run(256, false, 0); CHECK(padMuted == 0xFFFF); hit(16); m.run(256, false, 0); CHECK(padMuted == 0); CHECK(padOwner[3] == 0); CHECK(m.e->getParameter(m.e, PADS) == 0);
         hit(13); CHECK(m.e->getParameter(m.e, REC) == 0);
+        for (auto& o : padOwner) o = 0;
+        Mpc f(make); f.beats = 4; f.tap(REC, 1); f.run(22050, false, 0); usleep(150000); f.run(9 * f.loop() + 1280, true, 0.7f); f.tap(REC, 0); f.run(256, false, 0); f.tap(PADS, 0); f.run(256, false, 0); f.tap(PADS, 1); f.run(256, false, 0);
+        CHECK(f.text(FRAME) == "FRAME 2/2"); CHECK(lights[14] != 0); pad(15, true); pad(15, false); f.run(256, false, 0); CHECK(f.text(FRAME) == "FRAME 1/2"); pad(15, true); pad(15, false); f.run(256, false, 0); CHECK(f.text(FRAME) == "FRAME 2/2");
     }
     CHECK(worst <= 32); if (std::system((std::string("ls -R '") + dir + "' | head -12; rm -rf '" + dir + "'").c_str())) {}
     std::printf("host test: %d failed, at most %d screen updates in a block\n", fails, worst); return fails != 0;

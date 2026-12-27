@@ -14,6 +14,7 @@ P = {p: i for i, p in enumerate("level monitor loop start lead nudge silence cou
 P_COMP, P_LANE, P_SLICE = 20, 20 + CELLS, 20 + CELLS + LANES
 P_AFTER = P_SLICE + LANES * CELLS * 2
 P.update({p: P_AFTER + i for i, p in enumerate("bars edit tap page follow loophead until range hint bar1".split())})
+P.update({p: P["bar1"] + 16 + i for i, p in enumerate("whenfull prev next frame guidetap guide1".split())})
 BARS, PAGES, BAR_FRAMES = 16, 8, 12           # the LOOP page: bars on screen, screens of them
 SLICE_FRAMES, LANE_FRAMES, PLAY_FRAMES = 251, 4, CELLS * 4 + 1
 BG, TEXT, DIM, RED = "#0a0a10", "#ffffff", "#cfcfe0", "#ff2f56"
@@ -22,7 +23,7 @@ THEME = [{"name": n, "top": "#" + a, "bottom": "#" + b, "lane": ["#" + x for x i
          re.findall(r'\{"([^"]+)", 0x(\w{6}), 0x(\w{6}), \{([^}]*)\}, 0x(\w{6})\}', SRC)]
 SHARED = {k.lower(): int(v) for k, v in re.findall(r"k(Pads|Delete|Undo|Clear|Save)Colour = (\d)", SRC)}
 THEMES = int(re.search(r"kThemes = (\d+)", SRC).group(1)); assert len(THEME) == THEMES and len(SHARED) == 5
-X0, Y0, CW, RH = 120, 112, 72, 63           # grid origin, cell width, row height
+X0, Y0, CW, RH = 120, 156, 72, 57           # grid origin, cell width, row height
 SW, IH = CW // 2, RH - 4                    # one waveform slice: half a cell
 
 def rgb(h): return tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
@@ -88,6 +89,20 @@ def button(text, w, h, on, dot=False):
     d.text((x, h / 2), text, font=f, fill=ink, anchor="lm")
     return im
 
+GUIDE_FRAMES, GH = 2 * THEMES * LANES + 2, 44
+def guide_strip():
+    """The comp, cell by cell, in the colour of the take's lane: bright when that take is on screen, dark when it is in another frame."""
+    im = Image.new("RGB", (CW, GH * GUIDE_FRAMES), (14, 14, 20)); d = ImageDraw.Draw(im)
+    for f in range(1, GUIDE_FRAMES - 1):
+        k = f - 1; here = k < THEMES * LANES; k %= THEMES * LANES; y, c = f * GH, THEME[k // LANES]["lane"][k % LANES]
+        d.rectangle([1, y, CW - 2, y + GH - 1], fill=mix("#000000", c, 0.55 if here else 0.16)); d.rectangle([1, y, CW - 2, y + 9], fill=rgb(c))
+    return im
+
+def arrow(w, h, left):
+    im = Image.new("RGBA", (w, h)); d = ImageDraw.Draw(im); s = -1 if left else 1; x, y = w / 2, h / 2
+    d.rounded_rectangle([1, 1, w - 2, h - 2], 9, fill=shade(0.6), outline=glow(0.65), width=2)
+    d.polygon([(x - 7 * s, y - 13), (x - 7 * s, y + 13), (x + 10 * s, y)], fill=rgb(TEXT)); return im
+
 def playhead_strip():
     w, h = CW * CELLS, 12; im = Image.new("RGBA", (w, h * PLAY_FRAMES)); d = ImageDraw.Draw(im)
     for f in range(PLAY_FRAMES):
@@ -119,8 +134,16 @@ def lanes_page():
         c.append(themed(text.title() + " colour", colour(SHARED.get(key, "rec"), 76, w, 12), x, 10, w, 76))
         c.append(press(text.title(), key + "_on.png", key + "_off.png", P[key], 1, 1, x, 10, w, 76))
     c.append(label("Status text", P["status"], 28.0, TEXT, "left", 194, 8, 452, 44))
-    c.append(label("Grid text", P["info"], 24.0, DIM, "left", 194, 50, 452, 36, style="Regular"))
-    c.append(strip("Position", "playhead.png", PLAY_FRAMES, P["playhead"], X0, 95, CW * CELLS, 12))
+    c.append(label("Grid text", P["info"], 24.0, DIM, "left", 194, 50, 330, 36, style="Regular"))
+    c.append(label("Frame text", P["frame"], 24.0, TEXT, "right", 526, 50, 116, 36, style="Bold"))
+    c.append(strip("Position", "playhead.png", PLAY_FRAMES, P["playhead"], X0, 92, CW * CELLS, 12))
+    for key, x in (("prev", 8), ("next", 62)):
+        arrow(50, 54, key == "prev").save("%s/%s.png" % (OUT, key)); c.append(press({"prev": "Previous frame", "next": "Next frame"}[key], key + ".png", key + ".png", P[key], 1, 1, x, 96, 50, 54))
+    guide_strip().save(OUT + "/guide.png"); Image.new("RGBA", (CW, GH)).save(OUT + "/hit_guide.png")
+    for k in range(CELLS):
+        c.append(strip("Guide %d" % (k + 1), "guide.png", GUIDE_FRAMES, P["guide1"] + k, X0 + k * CW, 106, CW, GH))
+        c.append(label("Guide %d frame" % (k + 1), P["guide1"] + k, 28.0, TEXT, "horizontallyCentred", X0 + k * CW, 115, CW, 35, style="Bold"))
+        c.append(press("Guide %d tap" % (k + 1), "hit_guide.png", "hit_guide.png", P["guidetap"], k + 1, CELLS + 1, X0 + k * CW, 104, CW, 50))
     for l in range(LANES):
         y = Y0 + l * RH
         c.append(themed("Lane %d colour" % (l + 1), colour(l, IH), 8, y, 104, IH))
@@ -210,7 +233,7 @@ def segment(text, w, h, on, size):
 def pads_page(index):
     """What each hardware pad does, laid out and coloured as on the device: pad 1 at the bottom left."""
     im = Image.new("RGBA", (1280, 628)); d = ImageDraw.Draw(im); c = []
-    pads = {13: ("REC", "", "rec"), 14: ("COMP", "hold a lane to use it", "#ffffff"), 16: ("PADS OFF", "back to MPC", SHARED["pads"]),
+    pads = {13: ("REC", "", "rec"), 14: ("COMP", "hold a lane to use it", "#ffffff"), 15: ("NEXT FRAME", "the next 8 lanes", "#808080"), 16: ("PADS OFF", "back to MPC", SHARED["pads"]),
             9: ("DELETE", "selected take", SHARED["delete"]), 10: ("UNDO", "last delete", SHARED["undo"]),
             11: ("CLEAR", "tap twice", SHARED["clear"]), 12: ("SAVE COMP", "writes a WAV", SHARED["save"])}
     pads.update({n: ("LANE %d" % n, "", n - 1) for n in range(1, 9)})
@@ -259,7 +282,7 @@ def main():
     background(); slice_strip().save(OUT + "/wave.png"); lane_strip().save(OUT + "/lane.png")
     knob = Image.open(OUT + "/knob_uni.png").convert("RGBA"); r, g, b, a = knob.split()      # the SDK kit's cyan arc, in white for any theme
     v = ImageChops.lighter(ImageChops.lighter(r, g), b); Image.merge("RGBA", (v, v, v, a)).save(OUT + "/knob_uni.png")
-    for name in ("seg3_on.png", "toggle_on.png"):                                             # and its cyan buttons, in grey dark enough for white text
+    for name in ("seg3_on.png",):                                                               # and its cyan buttons, in grey dark enough for white text
         im = Image.open(OUT + "/" + name).convert("RGBA"); g = im.convert("L").point(lambda v: v * 3 // 4); Image.merge("RGBA", (g, g, g, im.getchannel("A"))).save(OUT + "/" + name)
     playhead_strip().save(OUT + "/playhead.png")
     hit = Image.new("RGBA", (CW, RH)); ImageDraw.Draw(hit).line([0, 2, 0, IH + 1], fill=(255, 255, 255, 34)); hit.save(OUT + "/hit_cell.png")   # a faint line where you can cut
@@ -273,7 +296,7 @@ def main():
     tui["pageData"]["replacementStrings"] += [{"key": "Parameter %d" % p, "value": steps} for p in [P["pick"]] + list(range(P_COMP, P_COMP + CELLS))]
     tui["pageData"]["replacementStrings"].append({"key": "Parameter %d" % P["theme"], "value": [t["name"] for t in THEME]})
     tui["pageData"]["replacementStrings"] += [{"key": "Parameter %d" % P[p], "value": v} for p, v in (
-        ("edit", ["First Bar", "Last Bar", "Lead-In"]), ("tap", ["-"] + ["Bar %d" % (b + 1) for b in range(BARS)]),
+        ("guidetap", ["-"] + ["Cell %d" % (k + 1) for k in range(CELLS)]), ("edit", ["First Bar", "Last Bar", "Lead-In"]), ("tap", ["-"] + ["Bar %d" % (b + 1) for b in range(BARS)]),
         ("page", ["%d" % (b + 1) for b in range(PAGES)]), ("countin", ["Off", "1 Bar", "2 Bars"]), ("lead", ["Off", "1 Bar", "2 Bars", "3 Bars", "4 Bars"]))]
     keys = [r["key"] for r in tui["pageData"]["replacementStrings"]]; assert len(keys) == len(set(keys)), "a parameter has two lists"
     # MPC silently rejects the whole skin (every page blank) when a tab lacks one of these; the SDK's validator does not notice.

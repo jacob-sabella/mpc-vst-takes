@@ -19,16 +19,17 @@ enum {
     pStatus, pInfo, pPlayhead,                                      // read-outs
     pComp, pLane = pComp + kCells, pCell = pLane + kLanes, pAfter = pCell + kLanes * kSlices,
     pBars = pAfter, pEdit, pTap, pPage, pFollow, pLoopHead, pUntil, pRange, pHint, pBar,      // the LOOP page
-    kNumParams = pBar + kBarsShown
+    pWhenFull = pBar + kBarsShown, pPrev, pNext, pFrame, pGuideTap, pGuide,                   // frames
+    kNumParams = pGuide + kCells
 };
 
 static const int kLength[] = {0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32};
-constexpr int kPlayFrames = kCells * 4 + 1, kLaneFrames = 4, kSliceFrames = 251, kHeadFrames = kBarsShown * 4 + 1, kBarFrames = 12;
+constexpr int kPlayFrames = kCells * 4 + 1, kLaneFrames = 4, kSliceFrames = 251, kHeadFrames = kBarsShown * 4 + 1, kBarFrames = 12, kGuideFrames = 2 * kThemes * kLanes + 2;
 
 class Takes : public mpc::Plugin {
     static mpc::PluginInfo makeInfo() {
         mpc::PluginInfo i;
-        i.name = "Takes"; i.vendor = "jacob-sabella"; i.uniqueId = MPC_FOURCC('J', 's', 'T', 'k'); i.version = 10000;
+        i.name = "Takes"; i.vendor = "jacob-sabella"; i.uniqueId = MPC_FOURCC('J', 's', 'T', 'k'); i.version = 10100;
         return i;
     }
     void fixed(mpc::Param p) { p.automatable = false; addParam(p); }   // MPC must not record these as automation
@@ -82,6 +83,15 @@ public:
             std::snprintf(id, sizeof id, "bar%d", b + 1); std::snprintf(name, sizeof name, "Bar %d", b + 1);
             fixed(mpc::floatParam(id, name, 0, 1, 0));
         }
+        fixed(mpc::choiceParam("whenfull", "When Full", {"New Frame", "Replace", "Stop"}, 0));    // replaces "Stop at 8"
+        fixed(mpc::boolParam("prev", "Previous Frame", false));
+        fixed(mpc::boolParam("next", "Next Frame", false));
+        fixed(mpc::floatParam("frame", "Frame", 0, 1, 0));
+        fixed(mpc::intParam("guidetap", "Show Cell", 0, kCells, 0));
+        for (int c = 0; c < kCells; ++c) {
+            std::snprintf(id, sizeof id, "guide%d", c + 1); std::snprintf(name, sizeof name, "Guide %d", c + 1);
+            fixed(mpc::floatParam(id, name, 0, 1, 0));
+        }
     }
 
     void prepare(double sr, int) override { sr_ = sr; e_.setSampleRate(sr); pads_.open(); }
@@ -94,6 +104,9 @@ public:
         if (pressed(pUndo)) e_.undoDelete();
         if (pressed(pClear)) e_.clear();
         if (pressed(pSave)) e_.saveComp();
+        if (pressed(pPrev)) e_.setView(e_.view() - 1);
+        if (pressed(pNext) && e_.view() + 1 < e_.usedFrames()) e_.setView(e_.view() + 1);
+        if (const int c = getInt(pGuideTap)) { if (const int t = e_.compTake(c - 1)) e_.setView((t - 1) / kLanes); setPlain(pGuideTap, 0); }
         const int pick = getInt(pPick);
         if (pick) { e_.pickLane(pick - 1); put(pPick, getNorm(pPick, 0)); }
         for (int c = 0; c < kCells; ++c) {
@@ -112,8 +125,10 @@ public:
         in.threshold = std::pow(10.0f, get(pSilence) / 20.0f); in.nudgeMs = get(pNudge);
         const double perBar = t.timeSigDenominator > 0 ? t.timeSigNumerator * 4.0 / t.timeSigDenominator : 4.0;
         in.countBeats = getInt(pCount) * perBar; in.barBeats = perBar; in.clickBeats = t.timeSigDenominator > 0 ? 4.0 / t.timeSigDenominator : 1;
-        in.replace = !getInt(pFull);
-        if (in.rec && !in.replace && e_.recordingLane() < 0 && e_.allFull()) { in.rec = false; put(pRec, 0); say(Pads::Filled); }
+        if (getInt(pFull)) { setPlain(pWhenFull, 2); setPlain(pFull, 0); }           // a 1.0 project
+        const int whenFull = getInt(pWhenFull);
+        in.frames = whenFull == 0; in.replace = whenFull == 1;
+        if (in.rec && !in.replace && !e_.recording() && e_.allFull()) { in.rec = false; put(pRec, 0); say(Pads::Filled); }
         loopTaps(perBar);
         section(in, t.cycleStartPpq, t.cycleEndPpq, t.ppqPos, perBar);
         const float* r = ctx.numInputs > 1 ? ctx.inputs[1] : ctx.inputs[0];
@@ -126,7 +141,7 @@ public:
         const std::string s = e_.saveState(); out.insert(out.end(), s.begin(), s.end());
     }
     void loadExtraState(const uint8_t* d, size_t n) override {
-        for (int p : {pRec, pDelete, pUndo, pClear, pSave, pPick, pTap, pFollow, pEdit}) set(p, 0);
+        for (int p : {pRec, pDelete, pUndo, pClear, pSave, pPick, pTap, pFollow, pEdit, pPrev, pNext, pGuideTap}) set(p, 0);
         e_.loadState(std::string(reinterpret_cast<const char*>(d), n));
     }
 
@@ -138,13 +153,13 @@ public:
         if (i == pSilence) { std::snprintf(b, sizeof b, "%.0f dB", plain); out = b; return true; }
         if (i == pStart) { const int s = (int)std::lround(plain); if (s) { std::snprintf(b, sizeof b, "Bar %d", s); out = b; } else out = "MPC Loop"; return true; }
         if (i == pStatus) {
-            const int k = (int)std::lround(v * 1023), code = k / 64, n = k % 64;
+            const int k = (int)std::lround(v * 16383), code = k / 1024, n = k % 1024;
             switch (code) {
                 case StIdle:      out = "TAP REC, THEN PLAY"; break;
                 case StArmed:     out = "ARMED: WAITING FOR LOOP START"; break;
                 case StRec:       std::snprintf(b, sizeof b, "RECORDING TAKE %d", n); out = b; break;
                 case StTakes:     std::snprintf(b, sizeof b, n == 1 ? "%d TAKE" : "%d TAKES", n); out = b; break;
-                case StFull:      out = "ALL 8 TAKES ARE IN THE COMP"; break;
+                case StFull:      out = "ALL TAKES ARE IN THE COMP"; break;
                 case StLoop:      out = "LOOP LENGTH CHANGED"; break;
                 case StClear:     out = "TAP CLEAR AGAIN TO CONFIRM"; break;
                 case StSaved:     std::snprintf(b, sizeof b, "SAVED COMP %02d.WAV", n); out = b; break;
@@ -160,7 +175,7 @@ public:
                     break;
                 case StNote:
                     out = n == Pads::NeedAddin ? "NEEDS THE PADS ADDIN 0.2" : n == Pads::CompOn ? "COMP ON: HOLD A LANE PAD"
-                        : n == Pads::Filled ? "8 TAKES: DELETE ONE FOR MORE"
+                        : n == Pads::Filled ? "FULL: DELETE ONE FOR MORE"
                         : n == Pads::CompStopped ? "PRESS PLAY, THEN HOLD A LANE" : "COMP OFF: PADS PICK TAKES";
                     break;
                 default:          out = ""; break;
@@ -178,6 +193,16 @@ public:
                 if (const int lead = lead_) { std::snprintf(b, sizeof b, " + %d BAR LEAD-IN", lead); s += b; }
                 out = s;                                             // hosts cut texts at 31 characters
             }
+            return true;
+        }
+        if (i == pFrame) {
+            const int k = (int)std::lround(v * 63);
+            if (k >= kFrames) { std::snprintf(b, sizeof b, "FRAME %d/%d", k % kFrames + 1, k / kFrames + 1); out = b; } else out = "";
+            return true;
+        }
+        if (i >= pGuide && i < pGuide + kCells) {                     // the number of the frame, hidden in what is left of the value
+            const float step = 1.0f / (kGuideFrames - 1); const int n = (int)std::lround((v - std::floor(v / step) * step - 1e-4f) / kGuideText);
+            if (v > step && n > 0) { std::snprintf(b, sizeof b, "%d", n); out = b; } else out = "";
             return true;
         }
         if (i == pBars) { const int n = (int)std::lround(plain); if (n) { std::snprintf(b, sizeof b, n == 1 ? "%d Bar" : "%d Bars", n); out = b; } else out = "MPC Loop"; return true; }
@@ -213,6 +238,15 @@ private:
     bool pressed(int i) { if (!getBool(i)) return false; put(i, 0); return true; }
     // A hair above frame/(n-1), so the frame is right whether MPC rounds or truncates.
     static float frame(int f, int n) { return mpc::clamp((float)f / (n - 1) + 1e-4f, 0.0f, 1.0f); }
+
+    // One cell of the comp guide: a picture per theme and lane, again for takes of other frames, and a small extra for the
+    // frame's number, so the text changes with it.
+    static constexpr float kGuideText = 1.2e-4f;
+    float guide(int c) const {
+        const int t = c < e_.cells() ? e_.compTake(c) - 1 : -1; if (t < 0) return 0;
+        const int f = t / kLanes, k = 1 + getInt(pTheme) * kLanes + t % kLanes + (f == e_.view() ? 0 : kThemes * kLanes);
+        return (float)k / (kGuideFrames - 1) + 1e-4f + (e_.usedFrames() > 1 ? (f + 1) * kGuideText : 0);
+    }
 
     void say(Pads::Note n) { note_ = n; noteLeft_ = (int64_t)(3 * sr_); }
 
@@ -324,7 +358,7 @@ private:
             if (in.ppq >= 0 && q >= 0 && q < kBarsShown * 4) head = q + 1;
         }
         if (in.playing && in.loopValid && whole > 0 && in.ppq >= w0 - 1e-6 && in.ppq < w0 + whole + 1e-6) {
-            const double d = after(in.ppq); const bool rec = e_.recordingLane() >= 0;
+            const double d = after(in.ppq); const bool rec = e_.recording();
             if (d < beats && (rec || !in.rec)) until = 1024 + std::min(1023, (int)(d / in.clickBeats + 1e-6)) + (rec ? 2048 : 0);
             else until = mpc::clamp((int)std::ceil((whole - d) / in.clickBeats - 1e-6), 1, 1023);
         }
@@ -338,16 +372,19 @@ private:
         int code, n; e_.status(code, n);
         if (ask_ && (code == StIdle || code == StArmed || code == StTakes || code == StLoop)) { code = StSet; n = serial_; }
         if (noteLeft_ > 0 && code != StRec && code != StClear) { code = StNote; n = note_; }
-        put(pStatus, (code * 64 + (n > 63 ? 63 : n)) / 1023.0f);
+        put(pStatus, (code * 1024 + std::min(n, 1023)) / 16383.0f);
         put(pPlayhead, frame(e_.playhead(), kPlayFrames));
         int g = 0; if (in.loopValid) { g = 1; for (double u = 0.25; u < e_.cellBeats() && g < 9; u *= 2) ++g; }
         put(pInfo, (g + 16 * serial_) / 1023.0f);
-        const int total = kLanes + kLanes * kSlices;
+        put(pFrame, (e_.view() + kFrames * (e_.usedFrames() - 1)) / 63.0f);
+        const int lanes = kLanes + kLanes * kSlices, total = lanes + kCells;
         for (int k = 0, sent = 0; k < total && sent < 6; ++k) {
             const int i = turn_; turn_ = (turn_ + 1) % total;
-            const float v = i < kLanes ? frame(e_.laneFrame(i), kLaneFrames)
+            const float v = i >= lanes ? guide(i - lanes)
+                          : i < kLanes ? (e_.laneFrame(i) ? frame(e_.laneFrame(i), kLaneFrames) - e_.view() * 1e-5f : 0)   // MPC reads the number again when the value changes
                                        : frame(e_.sliceFrame((i - kLanes) / kSlices, (i - kLanes) % kSlices), kSliceFrames);
-            if (getNormalised(pLane + i) != v) { put(pLane + i, v); ++sent; }
+            const int p = i >= lanes ? pGuide + i - lanes : pLane + i;
+            if (getNormalised(p) != v) { put(p, v); ++sent; }
         }
     }
 

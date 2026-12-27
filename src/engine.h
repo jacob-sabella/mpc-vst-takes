@@ -20,6 +20,7 @@
 namespace takes {
 
 constexpr int kLanes = 8, kCells = 16;
+constexpr int kFrames = 8, kTakes = kFrames * kLanes;   // takes are kept in frames of eight; the screen shows one frame at a time
 constexpr int kPoints = 4;            // loudness points per cell for the waveform
 constexpr int kSlices = kCells * 2;   // the waveform is drawn in slices of two points that share their edges
 constexpr int kFade = 128;            // 3 ms at 44.1 kHz: every switch between takes is crossfaded
@@ -52,6 +53,7 @@ struct Input {                        // one block's settings and transport
     int monitor = MonAuto;
     double countBeats = 0, barBeats = 4, clickBeats = 1;       // count-in before every take (0: none), its bar and click spacing
     bool replace = true;                                       // all lanes full: a new take replaces the oldest one
+    bool frames = false;                                       // all lanes full: a new frame of lanes
     float compGain = 1.0f, threshold = 0.001f, nudgeMs = 0;
 };
 
@@ -65,7 +67,7 @@ public:
     void process(const float* inL, const float* inR, float* outL, float* outR, int n, const Input& in);
     void stopTransport();                          // audio thread, or while no audio runs
 
-    // Actions (audio thread)
+    // Actions (audio thread). Lanes are those of the frame on screen.
     bool pickCell(int cell, int lane);             // false: that lane has nothing there
     void pickLane(int lane);
     void deleteLane();
@@ -74,21 +76,27 @@ public:
     void saveComp() { saveReq_.store(true); }
 
     // What the screen shows (audio thread)
-    int comp(int c) const { return comp_[c].load(std::memory_order_relaxed); }
+    int comp(int c) const { const int k = compTake(c) - 1; return k >= 0 && k / kLanes == view_ ? k % kLanes + 1 : 0; }   // lane + 1; 0: none in this frame
+    int compTake(int c) const { return comp_[c].load(std::memory_order_relaxed); }      // 1 + frame * kLanes + lane
+    int view() const { return view_; }             // the frame on screen
+    void setView(int f);
+    int usedFrames() const;                        // up to the last one with a take; at least 1
+    bool anyTake() const { return newest() >= 0; }
+    bool recording() const { return rec_ >= 0; }
+    int recordingLane() const { return rec_; }     // of all frames
     int cells() const { return nCells_; }
     double cellBeats() const { return cellBeats_; }
     int sliceFrame(int lane, int slice) const;     // 0 empty, 1 + 25a + 5b + c not playing, + 125 in the comp (levels 0..4)
     int laneFrame(int lane) const;                 // 0 empty, 1 take, 2 selected, 3 recording
     int playhead() const { return playhead_; }     // 0 stopped, else 1 + quarter cells
     void status(int& code, int& number) const;
-    int laneNumber(int l) const { return lanes_[l].number; }
+    int laneNumber(int l) const { return lanes_[view_ * kLanes + l].number; }
     int cellNow() const { return playhead_ ? (playhead_ - 1) / 4 : -1; }           // -1: stopped, or outside the section
     bool cellEnding() const { return playhead_ && (playhead_ - 1) % 4 == 3; }      // in the last quarter of it
-    int soundingLane() const { const int c = cellNow(); const int k = c < 0 || rec_ >= 0 ? -1 : comp(c) - 1; return k >= 0 && full(k) ? k : -1; }
-    int selectedLane() const { return sel_; }
-    int recordingLane() const { return rec_; }
+    int soundingLane() const { const int c = cellNow(); const int k = c < 0 || rec_ >= 0 ? -1 : compTake(c) - 1; return k >= 0 && full(k) ? inView(k) : -1; }
+    int selectedLane() const { return inView(sel_); }
     bool clearing() const { return clearAt_ >= 0 && now_ - clearAt_ < (int64_t)(3 * sr_); }   // waiting for the second tap
-    bool allFull() const { for (int l = 0; l < kLanes; ++l) if (!full(l)) return false; return true; }
+    bool allFull() const { for (int l = 0; l < limit_; ++l) if (!full(l)) return false; return true; }
     bool canUndo() const { return undoLane_ >= 0 && lanes_[undoLane_].st.load(std::memory_order_acquire) == Trash; }
 
     std::string saveState();                       // UI thread
@@ -97,17 +105,21 @@ public:
     void catchUp() const;                          // tests: waits until the worker has looked again and found nothing to do
     static inline std::atomic<int> pollUs{5000};   // how often the worker looks; tests run faster than real time
 
-    const Lane& lane(int l) const { return lanes_[l]; }
+    const Lane& lane(int l) const { return lanes_[l]; }        // of all frames
     std::string lastExport();
 
 private:
     bool full(int l) const { return lanes_[l].st.load(std::memory_order_acquire) == Full; }
     bool covers(int l, int c) const;
     int newest() const;
+    int inView(int t) const { return t >= 0 && t / kLanes == view_ ? t % kLanes : -1; }
+    void follow(int take);                         // the screen goes along when recording moves to another frame
+    void silence() { for (int a = 0; a < sounding_; ++a) { g_[act_[a]] = 0; on_[act_[a]] = false; } sounding_ = 0; }
+    void sound(int t) { if (!on_[t]) { on_[t] = true; act_[sounding_++] = t; } }
     int landing() const;                           // the lane a take recorded in the spare goes to; -1: none may be replaced
     void land();
     float click(const Input& in, int left) const;
-    const Lane& shown(int l) const { return rec_ == kLanes && l == target_ ? lanes_[kLanes] : lanes_[l]; }
+    const Lane& shown(int l) const { return rec_ == kTakes && l == target_ ? lanes_[kTakes] : lanes_[l]; }
     void begin(int pos, int len);
     void finish(int len, bool wrapped);
     void endTail();
@@ -125,7 +137,9 @@ private:
 
     // The last one is a spare the screen never shows. With all lanes full a take is recorded there and changes places with
     // the oldest one when it is done, so a silent or stopped pass costs nothing.
-    Lane lanes_[kLanes + 1];
+    Lane lanes_[kTakes + 1];
+    std::atomic<int> view_{0}, limit_{kLanes};     // limit_: how many takes there may be now
+    int recFrame_ = 0;
     std::atomic<int> pins_{0};                     // > 0: threads reading lanes; -1: the audio thread is exchanging two
     struct Pin {
         std::atomic<int>& n;
@@ -153,7 +167,8 @@ private:
     int rec_ = -1, tail_ = -1, recCell_ = -1;
     float recPeak_ = 0;
     int headRamp_ = kFade, tailLane_ = -1, tailCell_ = 0;
-    float g_[kLanes] = {}, gLive_ = 1;
+    float g_[kTakes] = {}, gLive_ = 1;             // each take's gain; act_ lists the ones that may sound
+    int act_[kTakes] = {}, sounding_ = 0; bool on_[kTakes] = {};
     int64_t clearAt_ = -1, now_ = 0;
     float thr_ = 0.001f;
     bool armed_ = false, tooLong_ = false, lowMem_ = false;
@@ -170,7 +185,7 @@ private:
     std::mutex mu_;                                // UI thread and worker only, never the audio thread
     std::string pending_, session_, export_;
     bool hasPending_ = false;
-    int loadComp_[kCells] = {}, loadCount_ = 0; double loadBeats_ = 0; bool loadEdited_ = false;
+    int loadComp_[kCells] = {}, loadCount_ = 0, loadView_ = 0; double loadBeats_ = 0; bool loadEdited_ = false;
     int exports_ = 0;
     pthread_t thread_{};
     bool threadOk_ = false;

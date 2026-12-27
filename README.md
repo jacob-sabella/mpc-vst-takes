@@ -10,9 +10,10 @@ don't use up tracks.
 
 ![The lanes page](docs/lanes.png)
 
-**Status: 1.0.0.** Tested on an MPC Key 37 (MPC OS 3.11): recording a guitar and a synth, the lanes and cells, SAVE COMP, a 2-bar
-lead-in, a 1-bar Count-In, Stop at 8, replacing the oldest take, starting in the middle of a loop, reloading a saved project, the
-colour themes and the pads. No other MPC has been tested.
+**Status: 1.1.0, not released yet.** The LOOP page and frames are new and have only passed the offline tests. Version 1.0.0 was
+tested on an MPC Key 37 (MPC OS 3.11): recording a guitar and a synth, the lanes and cells, SAVE COMP, a 2-bar lead-in, a 1-bar
+Count-In, stopping at 8 takes, replacing the oldest take, starting in the middle of a loop, reloading a saved project, the colour
+themes and the pads. No other MPC has been tested.
 The pictures here are drawn by the SDK's preview tool.
 
 ## Using it
@@ -34,24 +35,36 @@ effect before Takes is recorded into the takes. One after it is not.
 plugin, load that file on an audio track at the first bar of the section, with warp off. The WAV includes Nudge and the crossfades
 but not Comp Level. A plugin can't add audio to an MPC track, so you have to load it yourself.
 
-### Recording only a section, with a lead-in
+### Frames
 
-On **SETUP**, choose **Start Bar** and **Length**, and a **Lead-In** if you want a run-up. For bars 5 to 8 with one bar of lead-in,
-set 5, 4 Bars and 1 Bar. MPC doesn't let a plugin set its loop, so Takes tells you what to set: `SET MPC LOOP TO BARS 4-8`. Every
-pass then plays bar 4 first and records bars 5 to 8. You hear yourself in the lead-in, and the status line counts the beats down.
+Eight takes fill the screen, and the ninth opens a new frame of eight lanes. There can be 8 frames, so 64 takes. The arrows go from
+frame to frame.
 
-With Start Bar on MPC Loop, the lead-in is taken from the front of whatever MPC is looping.
+You can comp from any of them. The row above the lanes is the comp: each block has the colour of its lane and the number of its
+frame, and is dark when that take is in a frame you are not looking at. Tap a block to go to its frame.
 
-![The setup page](docs/setup.png)
+Takes stay in memory while the project is open. A 4-bar take at 140 BPM is about 2.5 MB. When memory runs short, Takes stops adding
+takes and says so. If you don't want frames, set **When Full** on SETUP to Replace or Stop.
+
+### Choosing what to record
+
+The **LOOP** page is a map of the bars. Tap the first bar you want to record and then the last one. For a run-up, tap **LEAD-IN** and
+then the bar it should start on, up to 4 bars before the section. **MPC LOOP** goes back to recording whatever MPC loops.
+
+![The loop page](docs/loop.png)
+
+The marker shows where MPC is, and the big number counts the beats down to the recording. After that it shows the bar and beat of
+the take. The white line under the bars is MPC's own loop. MPC doesn't let a plugin set that, so when it doesn't fit, Takes tells you
+what to set: `SET MPC LOOP TO BARS 4-8`.
 
 ### Count-in
 
-If there are no bars to run up with, for example when the section starts at bar 1, set **Count-In** to 1 or 2 bars. You then hear
+If there are no bars to run up with, for example when the section starts at bar 1, set **Count-In** on the LOOP page to 1 or 2 bars. You then hear
 clicks before every take, higher on the first beat of each bar. They are never recorded.
 
 A plugin can't make MPC wait, so the clicks need somewhere to play. When MPC loops only the section, Takes records every other
 pass: one plays with the clicks at its end, and the next is recorded. If MPC's loop also has a lead-in at least as long as the
-count-in, the clicks play there and every pass is recorded.
+count-in, the clicks play there and every pass is recorded. The dots on the LOOP page are where you will hear them.
 
 ### Controls
 
@@ -60,14 +73,14 @@ count-in, the clicks play there and every pass is recorded.
 | DELETE / UNDO | removes the selected take, and brings the last one back |
 | CLEAR | removes every take after a second tap. The WAV files stay on the drive |
 | SAVE COMP | writes the comp as a WAV |
-| Start Bar, Length | the section to record. MPC Loop follows MPC's own loop |
+| ◀ ▶ | the previous and the next frame |
 | Lead-In | up to 4 bars played before the section on every pass, and not recorded |
 | Count-In | 1 or 2 bars of clicks before every take. Off by default |
 | Monitor | Auto: you hear yourself while recording and the comp on playback. Live + Comp: both. Comp Only: never yourself on playback |
 | Comp Level | the volume of the takes |
 | Nudge | plays takes up to 50 ms earlier, to make up for input delay |
 | Skip Below | passes quieter than this are not kept |
-| Stop at 8 | On: REC switches off after the eighth take. Off (the default): a new take replaces the oldest one |
+| When Full | after 8 takes: New Frame (the default), Replace the oldest take, or Stop recording |
 
 ### Colour themes
 
@@ -84,7 +97,7 @@ MPC or takes them again. The pads play no sounds while Takes has them.
 
 | | | | |
 |---|---|---|---|
-| 13 REC | 14 COMP | 15 | 16 pads off |
+| 13 REC | 14 COMP | 15 next frame | 16 pads off |
 | 9 DELETE | 10 UNDO | 11 CLEAR (twice) | 12 SAVE COMP |
 | 5 lane 5 | 6 lane 6 | 7 lane 7 | 8 lane 8 |
 | 1 lane 1 | 2 lane 2 | 3 lane 3 | 4 lane 4 |
@@ -96,8 +109,10 @@ passes while you hold it. If you have Takes on several tracks, the last one you 
 ## Good to know
 
 - Takes are audio, also on instrument tracks. The notes you played are not kept.
-- There are 8 lanes, up to 90 seconds a pass. When they are full, each new take replaces the oldest one that is not part of the
-  comp, and its WAV stays on the drive. A silent pass replaces nothing. If all 8 are in the comp, recording waits until you delete one.
+- A pass can be up to 90 seconds long.
+- With When Full on Replace, a new take replaces the oldest one that is not part of the comp, and its WAV stays on the drive. A
+  silent pass replaces nothing. If every take is in the comp, recording waits until you delete one.
+- Projects from 1.0.0 open as they were. Where they replaced the oldest take, they now open a new frame.
 - After you have picked cells by hand, a new take no longer replaces your comp. Tap a lane number to go back to that.
 - All takes share one loop length. The tempo can change: each cell stays on its beat, but the audio is not stretched.
 - Files go to `MPC Documents/Takes/<date>/` on the internal drive or SD card. The project stores where they are and not the audio

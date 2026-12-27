@@ -7,7 +7,7 @@
         { "param": "Comp Level", "widget": "knob" },
         { "param": "Nudge", "widget": "knob" },
         { "param": "Skip Below", "widget": "knob" },
-        { "param": "Stop at 8", "widget": "switch" }
+        { "param": "When Full", "widget": "switch" }
       ] }
   ]
 }
