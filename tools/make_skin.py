@@ -12,6 +12,9 @@ OUT = os.path.join(ROOT, "skins")
 LANES, CELLS = 8, 16
 P = {p: i for i, p in enumerate("level monitor loop start lead nudge silence countin full pads theme rec delete undo clear save pick status info playhead".split())}
 P_COMP, P_LANE, P_SLICE = 20, 20 + CELLS, 20 + CELLS + LANES
+P_AFTER = P_SLICE + LANES * CELLS * 2
+P.update({p: P_AFTER + i for i, p in enumerate("bars edit tap page follow loophead until range hint bar1".split())})
+BARS, PAGES, BAR_FRAMES = 16, 8, 12           # the LOOP page: bars on screen, screens of them
 SLICE_FRAMES, LANE_FRAMES, PLAY_FRAMES = 251, 4, CELLS * 4 + 1
 BG, TEXT, DIM, RED = "#0a0a10", "#ffffff", "#cfcfe0", "#ff2f56"
 SRC = open(os.path.join(ROOT, "src", "themes.h")).read()          # the one table of colours, shared with the pad lights
@@ -138,6 +141,72 @@ def tab(name, index, c):
         "ignoreMousePresses": False, "disableCoarseDataWheel": False, "componentsData": [themed("Background", "background.png", 0, 0, 1280, 628)] + c},
         "qlinkBoundsData": []}
 
+def bar_strip(h):
+    """One bar of the LOOP page: outside, lead-in or recorded; + 3 inside MPC's loop; + 6 with the clicks."""
+    im = Image.new("RGBA", (CW, h * BAR_FRAMES)); d = ImageDraw.Draw(im)
+    for f in range(BAR_FRAMES):
+        y, kind, loops, clicks = f * h, f % 3, f // 3 % 2, f >= 6; low = y + h - 30
+        d.rectangle([0, y, CW, low - 1], fill=shade((0.86, 0.55, 0)[kind])); d.rectangle([0, low, CW, y + h - 1], fill=shade(0.92))
+        d.line([0, y, 0, low - 1], fill=glow(0.3))
+        if kind == 2: d.rectangle([0, y, CW, y + 5], fill=glow(0)); d.rectangle([0, low - 6, CW, low - 1], fill=glow(0))
+        if clicks:
+            for b in range(4): x = 9 + b * 18; m = y + (h - 30) // 2; d.ellipse([x - 5, m - 5, x + 5, m + 5], fill=(255, 255, 255, 255), outline=(0, 0, 0, 160))
+        if loops: d.rectangle([0, low + 11, CW, low + 18], fill=glow(0.9))
+    return im
+
+def head_strip(h):
+    """The position line over 16 bars, in quarters of a bar."""
+    n, w = BARS * 4 + 1, CW * BARS; im = Image.new("RGBA", (w, h * n)); d = ImageDraw.Draw(im)
+    for f in range(n):
+        d.rectangle([0, f * h + h - 4, w, f * h + h - 3], fill=glow(0.7))
+        if f: x = (f - 1) * CW // 4 + CW // 8; d.polygon([(x - 12, f * h), (x + 12, f * h), (x, f * h + h - 2)], fill=rgb(TEXT))
+    return im
+
+def loop_page(index):
+    """Which bars are recorded, with the lead-in, the clicks, MPC's own loop and where it is now."""
+    c, x0, h = [], (1280 - CW * BARS) // 2, 170; w = CW * BARS
+    def buttons(names, param, x, y, bw, bh, first=0, size=24, group=None):
+        for i, name in enumerate(names):
+            for on in (0, 1): segment(name, bw - 8, bh, on, size).save("%s/%s%d_%d.png" % (OUT, param, i, on))
+            c.append(press(param.title() + " " + name, "%s%d_1.png" % (param, i), "%s%d_0.png" % (param, i), P[param], i + first, group or len(names), x + i * bw, y, bw - 8, bh))
+    c.append(themed("Rec colour", colour("rec", 76, 160, 12), 16, 10, 160, 76)); c.append(press("Rec", "rec_on.png", "rec_off.png", P["rec"], 1, 1, 16, 10, 160, 76))
+    c.append(label("Until", P["until"], 76.0, TEXT, "left", 200, 4, 330, 88, style="Bold"))
+    c.append(label("Range", P["range"], 32.0, TEXT, "left", 540, 6, 520, 44))
+    c.append(label("Status text", P["status"], 26.0, DIM, "left", 540, 48, 520, 38, style="Regular"))
+    buttons(["MPC LOOP"], "follow", 1072, 10, 200, 76, first=1, size=26, group=1)
+    buttons(["FIRST BAR", "LAST BAR", "LEAD-IN"], "edit", x0, 108, 172, 60)
+    c.append(label("Hint", P["hint"], 28.0, DIM, "left", x0 + 540, 108, 620, 60, style="Regular"))
+    buttons(["%d-%d" % (i * BARS + 1, (i + 1) * BARS) for i in range(PAGES)], "page", x0, 180, w // PAGES, 50, size=22)
+    head_strip(22).save(OUT + "/loophead.png"); c.append(strip("Loop position", "loophead.png", BARS * 4 + 1, P["loophead"], x0, 240, w, 22))
+    im = Image.new("RGBA", (w, 34 * PAGES)); d = ImageDraw.Draw(im)
+    for i in range(BARS * PAGES): d.text((i % BARS * CW + CW / 2, i // BARS * 34 + 17), str(i + 1), font=font(26), fill=rgb(TEXT), anchor="mm")
+    im.save(OUT + "/barnumbers.png"); c.append(strip("Bar numbers", "barnumbers.png", PAGES, P["page"], x0, 264, w, 34))
+    bar_strip(h).save(OUT + "/bar.png"); Image.new("RGBA", (CW, h)).save(OUT + "/hit_bar.png")
+    c.append(themed("Bars colour", colour("rec", h), x0, 300, w, h))
+    for i in range(BARS):
+        c.append(strip("Bar %d" % (i + 1), "bar.png", BAR_FRAMES, P["bar1"] + i, x0 + i * CW, 300, CW, h))
+        c.append(press("Bar %d tap" % (i + 1), "hit_bar.png", "hit_bar.png", P["tap"], i + 1, BARS + 1, x0 + i * CW, 264, CW, h + 36))
+    im = Image.new("RGBA", (w, 130)); d = ImageDraw.Draw(im); x = 0          # what the colours mean, and the count-in's name
+    c.append(themed("Key colour", colour("rec", 24), x0, 492, 300, 24))
+    for text, kind in (("RECORDED", 2), ("LEAD-IN", 1), ("CLICKS", 3), ("MPC'S LOOP", 4)):
+        if kind < 3: d.rectangle([x, 0, x + 29, 23], fill=shade((0, 0.55, 0)[kind]))
+        elif kind == 3: d.ellipse([x + 9, 6, x + 21, 18], fill=rgb(TEXT))
+        else: d.rectangle([x, 8, x + 29, 15], fill=glow(0.9))
+        d.text((x + 40, 12), text, font=font(22), fill=rgb(DIM), anchor="lm"); x += 200
+    d.text((0, 74), "COUNT-IN", font=font(26), fill=rgb(TEXT), anchor="lm")
+    im.save(OUT + "/loopkey.png")
+    c.pop(); c.append(themed("Key colour 1", colour("rec", 24), x0, 492, 30, 24)); c.append(themed("Key colour 2", colour("rec", 24), x0 + 200, 492, 30, 24))
+    c.append(entry("Key", "Image", {"version": 2, "imageType": "Regular", "colour": "0", "image": "loopkey.png"}, x0, 492, w, 130))
+    buttons(["OFF", "1 BAR", "2 BARS"], "countin", x0 + 140, 536, 150, 60)
+    return tab("LOOP", index, c)
+
+def segment(text, w, h, on, size):
+    """A button of a group, for any theme: light when chosen."""
+    im = Image.new("RGBA", (w, h)); d = ImageDraw.Draw(im)
+    d.rounded_rectangle([1, 1, w - 2, h - 2], 9, fill=glow(0.9) if on else shade(0.6), outline=glow(0.9 if on else 0.65), width=2)
+    d.text((w / 2, h / 2), text, font=font(size, "Bold"), fill=(0, 0, 0, 255) if on else rgb(TEXT), anchor="mm")
+    return im
+
 def pads_page(index):
     """What each hardware pad does, laid out and coloured as on the device: pad 1 at the bottom left."""
     im = Image.new("RGBA", (1280, 628)); d = ImageDraw.Draw(im); c = []
@@ -196,19 +265,26 @@ def main():
     hit = Image.new("RGBA", (CW, RH)); ImageDraw.Draw(hit).line([0, 2, 0, IH + 1], fill=(255, 255, 255, 34)); hit.save(OUT + "/hit_cell.png")   # a faint line where you can cut
     Image.new("RGBA", (104, IH)).save(OUT + "/hit_lane.png")
     path = OUT + "/TUI.json"; tui = read_tui(path); tabs = tui["pageData"]["tabs"]
-    for t in tabs: t["fnKeyIndex"] += 1
+    for t in tabs: t["fnKeyIndex"] += 2
     for t in tabs: t["componentDefinition"]["componentsData"].insert(0, themed("Background", "background.png", 0, 0, 1280, 628))
-    tabs.insert(0, lanes_page()); tabs.append(pads_page(len(tabs))); tabs.append(themes_page(len(tabs)))
+    tabs.insert(0, loop_page(1)); tabs.insert(0, lanes_page()); tabs.append(pads_page(len(tabs))); tabs.append(themes_page(len(tabs)))
     # MPC needs the step names of a radio group's parameter: without them its buttons select nothing.
     steps = ["-"] + ["Lane %d" % (l + 1) for l in range(LANES)]
     tui["pageData"]["replacementStrings"] += [{"key": "Parameter %d" % p, "value": steps} for p in [P["pick"]] + list(range(P_COMP, P_COMP + CELLS))]
     tui["pageData"]["replacementStrings"].append({"key": "Parameter %d" % P["theme"], "value": [t["name"] for t in THEME]})
+    tui["pageData"]["replacementStrings"] += [{"key": "Parameter %d" % P[p], "value": v} for p, v in (
+        ("edit", ["First Bar", "Last Bar", "Lead-In"]), ("tap", ["-"] + ["Bar %d" % (b + 1) for b in range(BARS)]),
+        ("page", ["%d" % (b + 1) for b in range(PAGES)]), ("countin", ["Off", "1 Bar", "2 Bars"]), ("lead", ["Off", "1 Bar", "2 Bars", "3 Bars", "4 Bars"]))]
+    keys = [r["key"] for r in tui["pageData"]["replacementStrings"]]; assert len(keys) == len(set(keys)), "a parameter has two lists"
     # MPC silently rejects the whole skin (every page blank) when a tab lacks one of these; the SDK's validator does not notice.
     for t in tabs: assert list(t) == ["version", "tabName", "fnKeyIndex", "fnKeySubIndex", "componentDefinition", "qlinkBoundsData"], t["tabName"]
     write_tui(tui, path)
     path = OUT + "/Q-Links.json"; q = json.load(open(path)); m = q["Screen Mode Q-Links"]["map"]
-    for t in m: t["Tab"] += 1
+    for t in m: t["Tab"] += 2
+    m[:] = [t for t in m if t["Tab"] <= 3]
     first = json.loads(json.dumps(m[0])); first["Tab"] = 1; m.insert(0, first)
+    loop = json.loads(json.dumps(first)); loop["Tab"] = 2; m.insert(1, loop)             # start, bars, lead-in, count-in on the first four
+    loop["Q-Links"] = dict({k: -1 for k in loop["Q-Links"]}, **{"Q-Link 13": P["start"], "Q-Link 14": P["bars"], "Q-Link 15": P["lead"], "Q-Link 16": P["countin"]})
     last = json.loads(json.dumps(m[0])); last["Q-Links"] = {k: -1 for k in last["Q-Links"]}
     for n in (len(tabs) - 1, len(tabs)): m.append(dict(last, Tab=n))
     json.dump(q, open(path, "w"), indent=1)

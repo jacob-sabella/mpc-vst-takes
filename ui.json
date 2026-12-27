@@ -3,10 +3,6 @@
   "pages": [
     { "name": "SETUP",
       "controls": [
-        { "param": "Start Bar", "widget": "knob" },
-        { "param": "Length", "widget": "knob" },
-        { "param": "Lead-In", "widget": "knob" },
-        { "param": "Count-In", "widget": "switch" },
         { "param": "Monitor", "widget": "switch" },
         { "param": "Comp Level", "widget": "knob" },
         { "param": "Nudge", "widget": "knob" },

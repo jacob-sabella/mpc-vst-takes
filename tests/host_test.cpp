@@ -21,7 +21,7 @@ static VstIntPtr host(AEffect*, VstInt32 op, VstInt32 i, VstIntPtr, void*, float
     return 0;
 }
 #define CHECK(c) do { if (!(c)) { ++fails; std::printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
-enum { LENGTH = 2, START, LEAD, COUNTIN = 7, FULLSTOP, PADS, THEME, REC, DEL, UNDO, CLEAR, SAVE, PICK, STATUS, INFO, PLAY, COMP };
+enum { LENGTH = 2, START, LEAD, COUNTIN = 7, FULLSTOP, PADS, THEME, REC, DEL, UNDO, CLEAR, SAVE, PICK, STATUS, INFO, PLAY, COMP, BARS = 300, EDIT, TAP, PAGE, FOLLOW, HEAD, UNTIL, RANGE, HINT, BAR, PARAMS = BAR + 16 };
 // A stand-in for the MPC Pads addin: the plugin finds it by name, as on the device.
 static std::vector<mpc_pads_event> padEvents; static uint32_t lights[16], padOwner[16], padMuted = 0; static int padClients = 0;
 extern "C" { __attribute__((visibility("default"))) extern const mpc_pads_api mpc_pads_api_fake __asm__("mpc_pads_api"); }
@@ -64,19 +64,23 @@ struct Mpc {
         return last;
     }
 };
+static void dump(Mpc& m, const std::string& f) {
+    FILE* o = f.empty() ? nullptr : std::fopen(f.c_str(), "w"); if (!o) return;
+    for (int i = 0; i < m.e->numParams; ++i) { char b[256] = {}; m.d(effGetParamName, i, 0, b); std::fprintf(o, "%s=%.6f\t%s\n", b, m.e->getParameter(m.e, i), m.text(i).c_str()); }
+    std::fclose(o);
+}
 int main(int argc, char** argv) {
     char dir[] = "/tmp/takes-host-XXXXXX"; if (!mkdtemp(dir)) return 1; setenv("TAKES_DIR", dir, 1);
     void* so = dlopen(argv[1], RTLD_NOW); if (!so) { std::puts(dlerror()); return 1; }
     auto make = (AEffect * (*)(audioMasterCallback)) dlsym(so, "VSTPluginMain");
     std::string state;
     {
-        Mpc m(make); CHECK(m.e->numParams == 300); for (int i = 3; i < 300; ++i) if (i > 6) CHECK(!m.d(effCanBeAutomated, i));
+        Mpc m(make); CHECK(m.e->numParams == PARAMS); for (int i = 3; i < PARAMS; ++i) if (i > 6) CHECK(!m.d(effCanBeAutomated, i));
         m.run(44100, false, 0.5f); CHECK(m.text(STATUS) == "TAP REC, THEN PLAY");
         m.tap(REC, 1); m.run(22050, false, 0); usleep(150000); m.run(5 * m.loop() + m.loop() / 3, true, 0.7f);
         CHECK(m.text(STATUS) == "RECORDING TAKE 6"); CHECK(m.text(INFO) == "CELL = 2 BEATS");
-        const std::string recording = argc > 2 ? std::string(argv[2]) + ".rec" : ""; auto dump = [&](const std::string& f) {
-            if (FILE* o = f.empty() ? nullptr : std::fopen(f.c_str(), "w")) { for (int i = 0; i < m.e->numParams; ++i) { char b[256] = {}; m.d(effGetParamName, i, 0, b); std::fprintf(o, "%s=%.6f\t%s\n", b, m.e->getParameter(m.e, i), m.text(i).c_str()); } std::fclose(o); } };
-        dump(recording);
+        const std::string recording = argc > 2 ? std::string(argv[2]) + ".rec" : "";
+        dump(m, recording);
         m.tap(REC, 0); m.run(44100, false, 0); CHECK(m.text(STATUS) == "6 TAKES");
         m.t = 0; const int pick[] = {1, 1, 3, 3, 3, 2, 2, 5, 5, 5, 5, 4, 4, 1, 1, 2};
         for (int c = 0; c < 16; ++c) m.tap(COMP + c, pick[c] / 8.0f);
@@ -84,7 +88,7 @@ int main(int argc, char** argv) {
         m.tap(COMP + 3, 8 / 8.0f); m.run(1280, true, 0); CHECK(std::lround(m.e->getParameter(m.e, COMP + 3) * 8) == 3);   // an empty lane: ignored
         for (auto& kv : screen) CHECK(kv.second == m.e->getParameter(m.e, kv.first) || kv.first < STATUS);                  // MPC was told everything
         m.tap(SAVE, 1); m.run(44100, false, 0); usleep(300000); m.run(1280, false, 0); CHECK(m.text(STATUS) == "SAVED COMP 01.WAV"); CHECK(m.e->getParameter(m.e, SAVE) == 0);
-        m.t = m.loop() / 2; m.run(m.loop() / 5, true, 0); dump(argc > 2 ? argv[2] : "");
+        m.t = m.loop() / 2; m.run(m.loop() / 5, true, 0); dump(m, argc > 2 ? argv[2] : "");
         void* p = nullptr; const VstIntPtr n = m.d(effGetChunk, 0, 0, &p); state.assign((char*)p, n);
     }
     {
@@ -99,8 +103,26 @@ int main(int argc, char** argv) {
         m.from = 12; m.beats = 20; m.run(1280, false, 0); CHECK(m.text(STATUS) == "TAP REC, THEN PLAY"); CHECK(m.text(INFO) == "BARS 5-8 + 1 BAR LEAD-IN");
         m.tap(REC, 1); m.run(22050, false, 0); usleep(150000); m.run(m.loop() / 20, true, 0.7f); CHECK(m.text(STATUS) == "RECORDING IN 3");
         m.run(m.loop() / 2, true, 0.7f); CHECK(m.text(STATUS) == "RECORDING TAKE 1"); m.run(m.loop(), true, 0.7f); CHECK(m.text(STATUS) == "RECORDING TAKE 2");
-        m.tap(REC, 0); m.run(1280, false, 0); m.tap(START, 0); m.tap(LENGTH, 0); m.run(1280, false, 0); CHECK(m.text(INFO) == "BARS 5-8 + 1 BAR LEAD-IN");   // the same, taken from MPC's loop
+        m.tap(REC, 0); m.run(1280, false, 0); m.tap(START, 0); m.tap(BARS, 0); m.run(1280, false, 0); CHECK(m.text(INFO) == "BARS 5-8 + 1 BAR LEAD-IN");   // the same, taken from MPC's loop
         m.beats = 4; m.run(1280, false, 0); CHECK(m.text(STATUS) == "MPC LOOP TOO SHORT FOR LEAD-IN");
+    }
+    {   // the LOOP page: tap the first bar, the last bar and the lead-in, and read where the loop is
+        Mpc m(make); m.beats = 16; m.run(1280, false, 0); auto num = [&](int p, int n) { return (int)std::lround(m.e->getParameter(m.e, p) * n); };
+        auto kind = [&](int b) { return (int)(m.e->getParameter(m.e, BAR + b) * 11 + 0.01f); };                          // + 3 in MPC's loop, + 6 clicks
+        auto bar = [&](int b) { m.tap(TAP, b / 16.0f); m.run(256, false, 0); CHECK(num(TAP, 16) == 0); };
+        CHECK(m.text(RANGE) == "BARS 1-4"); CHECK(m.text(HINT) == "TAP THE FIRST BAR TO RECORD"); CHECK(kind(0) == 5 && kind(3) == 5 && kind(4) == 0); CHECK(m.text(UNTIL) == "");
+        bar(5); CHECK(m.text(START) == "Bar 5"); CHECK(m.text(HINT) == "NOW TAP THE LAST BAR"); bar(9); CHECK(m.text(BARS) == "5 Bars"); CHECK(m.text(RANGE) == "BARS 5-9"); CHECK(num(EDIT, 2) == 0);
+        bar(6); CHECK(m.text(RANGE) == "BARS 6-9"); bar(3); CHECK(m.text(RANGE) == "BARS 3-6"); m.tap(EDIT, 1); bar(1); CHECK(m.text(LEAD) == "2 Bars"); CHECK(m.text(RANGE) == "BARS 3-6 + 2 LEAD-IN");
+        CHECK(m.text(STATUS) == "SET MPC LOOP TO BARS 1-6"); CHECK(kind(0) == 4 && kind(2) == 5 && kind(4) == 2 && kind(6) == 0);
+        m.beats = 24; m.run(1280, false, 0); CHECK(m.text(STATUS) == "TAP REC, THEN PLAY"); m.tap(COUNTIN, 0.5f); m.tap(REC, 1); m.run(22050, false, 0); usleep(150000);
+        CHECK(kind(0) == 4 && kind(1) == 10 && kind(2) == 5); CHECK(m.text(HINT) == "TAP THE FIRST BAR TO RECORD");
+        m.t = 0; m.run(m.loop() / 12 + 1280, true, 0.7f); CHECK(m.text(UNTIL) == "-6"); CHECK((int)(m.e->getParameter(m.e, HEAD) * 64 + 0.01f) == 3);
+        m.run(m.loop() / 3, true, 0.7f); CHECK(m.text(UNTIL) == "REC 1.3"); dump(m, argc > 2 ? std::string(argv[2]) + ".loop" : "");
+        m.tap(REC, 0); m.run(1280, false, 0); m.tap(CLEAR, 1); m.run(256, false, 0); m.tap(CLEAR, 1); m.run(256, false, 0);
+        m.tap(FOLLOW, 1); m.run(256, false, 0); CHECK(m.text(RANGE) == "BARS 1-6"); CHECK(m.text(LEAD) == "Off"); CHECK(num(FOLLOW, 1) == 0);
+        m.tap(REC, 1); m.run(256, false, 0); CHECK(m.text(HINT) == "CLICKS: RECORDS EVERY 2ND PASS"); CHECK(kind(5) == 11 && kind(4) == 5);
+        m.from = 32 * 4; m.run(256, false, 0); CHECK(num(PAGE, 7) == 2); CHECK(kind(0) == 5 && kind(6) == 0); CHECK(m.text(RANGE) == "BARS 33-38");   // the page goes where MPC loops
+        Mpc old(make); old.tap(LENGTH, 5 / 10.0f); old.tap(START, 9 / 128.0f); old.run(256, false, 0); CHECK(old.text(BARS) == "6 Bars"); CHECK(old.text(LENGTH) == "MPC Loop"); CHECK(old.text(RANGE) == "BARS 9-14");   // a 1.0 project
     }
     {   // Stop at 8 switches REC off after the eighth take; without it recording goes on
         Mpc m(make); m.beats = 4; m.tap(FULLSTOP, 1); m.run(1280, false, 0); CHECK(m.text(FULLSTOP) == "On"); m.tap(REC, 1); m.run(22050, false, 0); usleep(150000); m.run(9 * m.loop(), true, 0.7f);

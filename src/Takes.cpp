@@ -10,16 +10,20 @@
 
 using namespace takes;
 
+constexpr int kBarsShown = 16, kPages = 8, kMaxBars = 32, kMaxLead = 4;    // the LOOP page: bars on screen, screens
+
 // Parameter order is shared with tools/make_skin.py. Never reorder: MPC addresses parameters by index (params.lock).
 enum {
     pLevel, pMonitor, pLoop, pStart, pLead, pNudge, pSilence, pCount, pFull, pPads, pTheme,   // settings
     pRec, pDelete, pUndo, pClear, pSave, pPick,                     // buttons
     pStatus, pInfo, pPlayhead,                                      // read-outs
-    pComp, pLane = pComp + kCells, pCell = pLane + kLanes, kNumParams = pCell + kLanes * kSlices
+    pComp, pLane = pComp + kCells, pCell = pLane + kLanes, pAfter = pCell + kLanes * kSlices,
+    pBars = pAfter, pEdit, pTap, pPage, pFollow, pLoopHead, pUntil, pRange, pHint, pBar,      // the LOOP page
+    kNumParams = pBar + kBarsShown
 };
 
-static const int kBars[] = {0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32};
-constexpr int kPlayFrames = kCells * 4 + 1, kLaneFrames = 4, kSliceFrames = 251;
+static const int kLength[] = {0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32};
+constexpr int kPlayFrames = kCells * 4 + 1, kLaneFrames = 4, kSliceFrames = 251, kHeadFrames = kBarsShown * 4 + 1, kBarFrames = 12;
 
 class Takes : public mpc::Plugin {
     static mpc::PluginInfo makeInfo() {
@@ -65,6 +69,19 @@ public:
             std::snprintf(id, sizeof id, "v%d_%d", l + 1, c + 1); std::snprintf(name, sizeof name, "L%d W%d", l + 1, c + 1);
             fixed(mpc::floatParam(id, name, 0, 1, 0));
         }
+        fixed(mpc::intParam("bars", "Bars", 0, kMaxBars, 0));                // replaces "Length", which had only ten sizes
+        fixed(mpc::choiceParam("edit", "Next Tap", {"First Bar", "Last Bar", "Lead-In"}, 0));
+        fixed(mpc::intParam("tap", "Tap Bar", 0, kBarsShown, 0));
+        fixed(mpc::intParam("page", "Bar Page", 0, kPages - 1, 0));
+        fixed(mpc::boolParam("follow", "Follow MPC Loop", false));
+        fixed(mpc::floatParam("loophead", "Loop Position", 0, 1, 0));
+        fixed(mpc::floatParam("until", "Until Recording", 0, 1, 0));
+        fixed(mpc::floatParam("range", "Recorded Bars", 0, 1, 0));
+        fixed(mpc::floatParam("hint", "Hint", 0, 1, 0));
+        for (int b = 0; b < kBarsShown; ++b) {
+            std::snprintf(id, sizeof id, "bar%d", b + 1); std::snprintf(name, sizeof name, "Bar %d", b + 1);
+            fixed(mpc::floatParam(id, name, 0, 1, 0));
+        }
     }
 
     void prepare(double sr, int) override { sr_ = sr; e_.setSampleRate(sr); pads_.open(); }
@@ -97,17 +114,19 @@ public:
         in.countBeats = getInt(pCount) * perBar; in.barBeats = perBar; in.clickBeats = t.timeSigDenominator > 0 ? 4.0 / t.timeSigDenominator : 1;
         in.replace = !getInt(pFull);
         if (in.rec && !in.replace && e_.recordingLane() < 0 && e_.allFull()) { in.rec = false; put(pRec, 0); say(Pads::Filled); }
+        loopTaps(perBar);
         section(in, t.cycleStartPpq, t.cycleEndPpq, t.ppqPos, perBar);
         const float* r = ctx.numInputs > 1 ? ctx.inputs[1] : ctx.inputs[0];
         e_.process(ctx.inputs[0], r, ctx.outputs[0], ctx.outputs[ctx.numOutputs > 1 ? 1 : 0], ctx.numFrames, in);
         show(in);
+        showLoop(in, t.cycleStartPpq, t.cycleEndPpq, perBar);
     }
 
     void saveExtraState(std::vector<uint8_t>& out) override {
         const std::string s = e_.saveState(); out.insert(out.end(), s.begin(), s.end());
     }
     void loadExtraState(const uint8_t* d, size_t n) override {
-        for (int p : {pRec, pDelete, pUndo, pClear, pSave, pPick}) set(p, 0);
+        for (int p : {pRec, pDelete, pUndo, pClear, pSave, pPick, pTap, pFollow, pEdit}) set(p, 0);
         e_.loadState(std::string(reinterpret_cast<const char*>(d), n));
     }
 
@@ -161,6 +180,25 @@ public:
             }
             return true;
         }
+        if (i == pBars) { const int n = (int)std::lround(plain); if (n) { std::snprintf(b, sizeof b, n == 1 ? "%d Bar" : "%d Bars", n); out = b; } else out = "MPC Loop"; return true; }
+        if (i == pUntil) {                                           // beats to go, or where in the section it is
+            const int k = (int)std::lround(v * 4095), n = k % 1024, per = perBeat_; const char* rec = k >= 2048 ? "REC " : "";
+            if (!k) out = "";
+            else if (k & 1024) { std::snprintf(b, sizeof b, "%s%d.%d", rec, n / per + 1, n % per + 1); out = b; }
+            else { std::snprintf(b, sizeof b, "-%d", n); out = b; }
+            return true;
+        }
+        if (i == pRange) {
+            const int a = rangeA_, z = rangeB_, lead = rangeLead_;
+            if (!a) { out = "MPC IS NOT LOOPING"; return true; }
+            std::snprintf(b, sizeof b, a == z ? "BAR %d" : "BARS %d-%d", a, z); out = b;
+            if (lead) { std::snprintf(b, sizeof b, " + %d LEAD-IN", lead); out += b; }
+            return true;
+        }
+        if (i == pHint) {
+            static const char* const t[] = {"TAP THE FIRST BAR TO RECORD", "NOW TAP THE LAST BAR", "TAP WHERE THE LEAD-IN STARTS", "CLICKS: RECORDS EVERY 2ND PASS"};
+            out = t[mpc::clamp((int)std::lround(v * 3), 0, 3)]; return true;
+        }
         if (i >= pLane && i < pCell) {
             const int n = v > 0.01f ? e_.laneNumber(i - pLane) : 0;
             if (n > 0 && v < 0.9f) { std::snprintf(b, sizeof b, "%d", n); out = b; } else out = v >= 0.9f ? "REC" : "";
@@ -197,9 +235,10 @@ private:
     // Which part of MPC's loop takes are made of. MPC plugins cannot set the loop, so when it does not go around the
     // section and its lead-in the screen says which bars to loop.
     void section(Input& in, double c0, double c1, double ppq, double perBar) {
-        const int bars = kBars[getInt(pLoop)], startBar = getInt(pStart), lead = getInt(pLead);
+        const int bars = getInt(pBars), startBar = getInt(pStart), lead = getInt(pLead);
         const bool cycle = c1 > c0;
         double a = 0, len = 0; int needA = 0, needB = 0; bool ask = false;
+        wantA_ = wantB_ = wantFrom_ = 0;
         if (perBar > 0 && (startBar || lead)) {
             a = startBar ? (startBar - 1) * perBar : c0 + lead * perBar;
             len = bars ? bars * perBar : c1 - a;
@@ -208,6 +247,7 @@ private:
             if (startBar) { needA = bar(from, perBar); needB = bar(a + (bars ? len : perBar) - 1e-3, perBar); }
             const bool inside = cycle && room && a >= c0 - 1e-6 && a + len <= c1 + 1e-6;
             ask = !inside || from < c0 - 1e-6;
+            wantA_ = a; wantB_ = room ? a + len : a + perBar; wantFrom_ = from;
             in.loopValid = inside;                                   // without its lead-in the section still records
             in.cycleStart = c0; in.cycleBeats = c1 - c0;
         } else if (bars == 0) { a = c0; len = c1 - c0; in.loopValid = cycle; }
@@ -217,6 +257,7 @@ private:
             a = from + std::floor((ppq - from + 1e-9) / len) * len;
         }
         in.loopStart = a; in.loopBeats = in.loopValid ? len : 0;
+        if (wantB_ <= wantA_ && in.loopValid) { wantA_ = wantFrom_ = a; wantB_ = a + len; }
         const bool shown = in.loopValid && (startBar || lead);
         const int now[6] = {ask, needA, needB, shown ? bar(a, perBar) : 0, shown ? bar(a + len - 1e-3, perBar) : 0, lead};
         if (!std::equal(now, now + 6, was_)) {
@@ -224,6 +265,72 @@ private:
             serial_ = (serial_ + 1) % 63;                            // MPC reads a text again only when its value changes
         }
     }
+    // The LOOP page: a tap on a bar sets the first bar, then the last one, or where the lead-in starts.
+    void loopTaps(double perBar) {
+        if (const int old = getInt(pLoop)) { setPlain(pBars, kLength[old]); setPlain(pLoop, 0); }      // a 1.0 project
+        if (pressed(pFollow)) { for (int p : {pStart, pBars, pLead, pEdit}) setPlain(p, 0); }
+        const int first = rangeA_, last = rangeB_;                    // as shown on the screen
+        if (!getInt(pStart) && first != follow_) { follow_ = first; if (first) setPlain(pPage, mpc::clamp((first - 1) / kBarsShown, 0, kPages - 1)); }
+        const int k = getInt(pTap); if (!k || perBar <= 0) return;
+        setPlain(pTap, 0);
+        const int b = getInt(pPage) * kBarsShown + k, edit = getInt(pEdit);
+        if (edit == 0) {
+            setPlain(pStart, b);
+            if (getInt(pBars)) setPlain(pBars, last >= b && last - b < kMaxBars ? last - b + 1 : 1);
+            else if (!first || last < b) setPlain(pBars, 1);         // else up to the end of MPC's loop
+            setPlain(pEdit, 1);
+        } else if (edit == 1) {
+            const int from = getInt(pStart) ? getInt(pStart) : first ? first : b;
+            setPlain(pStart, std::min(from, b)); setPlain(pBars, std::min(std::abs(b - from) + 1, kMaxBars));
+            setPlain(pEdit, 0);
+        } else {
+            const int from = getInt(pStart) ? getInt(pStart) : first;
+            if (from) {
+                if (!getInt(pStart)) { setPlain(pStart, from); if (last >= from) setPlain(pBars, std::min(last - from + 1, kMaxBars)); }
+                setPlain(pLead, mpc::clamp(from - b, 0, kMaxLead));
+            }
+            setPlain(pEdit, 0);
+        }
+    }
+    void setPlain(int i, int v) { put(i, getNorm(i, (float)v)); }
+
+    void showLoop(const Input& in, double c0, double c1, double perBar) {
+        if (perBar <= 0) return;
+        const bool cycle = c1 > c0, any = wantB_ > wantA_;
+        const int now[4] = {any ? bar(wantA_, perBar) : 0, any ? bar(wantB_ - 1e-3, perBar) : 0, any ? (int)std::lround((wantA_ - wantFrom_) / perBar) : 0, (int)std::lround(perBar / in.clickBeats)};
+        if (!std::equal(now, now + 4, wasRange_)) {
+            std::copy(now, now + 4, wasRange_); rangeA_ = now[0]; rangeB_ = now[1]; rangeLead_ = now[2]; perBeat_ = std::max(1, now[3]);
+            rangeSerial_ = rangeSerial_ % 63 + 1;
+        }
+        put(pRange, rangeSerial_ / 63.0f);
+        // The engine clicks through the last beats before the section, going round MPC's loop if it has to.
+        const double beats = in.loopBeats, a = in.loopStart, whole = in.cycleBeats > beats + 1e-6 ? in.cycleBeats : beats;
+        const double w0 = whole > beats ? in.cycleStart : a, count = in.loopValid ? std::min(in.countBeats, whole) : 0;
+        auto after = [&](double p) { double d = std::fmod(p - a, whole); return d < -1e-9 ? d + whole : std::max(0.0, d); };   // beats since the section's start
+        const int page = getInt(pPage);
+        for (int i = 0; i < kBarsShown; ++i) {
+            const double p = (page * kBarsShown + i) * perBar, mid = p + perBar / 2;
+            const int kind = !any ? 0 : mid > wantA_ && mid < wantB_ ? 2 : mid > wantFrom_ && mid < wantA_ ? 1 : 0;
+            const bool loops = cycle && mid > c0 && mid < c1;
+            const bool clicks = count > 0 && mid > w0 && mid < w0 + whole && after(mid) >= whole - count;
+            put(pBar + i, frame(kind + 3 * loops + 6 * clicks, kBarFrames));
+        }
+        const bool half = count > whole - beats + 1e-6;               // no room for the clicks outside the section
+        const int edit = getInt(pEdit);
+        put(pHint, (edit == 0 && half ? 3 : edit) / 3.0f);
+        int head = 0, until = 0;
+        if (in.playing) {
+            const int q = (int)std::floor((in.ppq / perBar - page * kBarsShown) * 4 + 1e-6);
+            if (in.ppq >= 0 && q >= 0 && q < kBarsShown * 4) head = q + 1;
+        }
+        if (in.playing && in.loopValid && whole > 0 && in.ppq >= w0 - 1e-6 && in.ppq < w0 + whole + 1e-6) {
+            const double d = after(in.ppq); const bool rec = e_.recordingLane() >= 0;
+            if (d < beats && (rec || !in.rec)) until = 1024 + std::min(1023, (int)(d / in.clickBeats + 1e-6)) + (rec ? 2048 : 0);
+            else until = mpc::clamp((int)std::ceil((whole - d) / in.clickBeats - 1e-6), 1, 1023);
+        }
+        put(pLoopHead, frame(head, kHeadFrames)); put(pUntil, until / 4095.0f);
+    }
+
     static int bar(double ppq, double perBar) { return (int)std::floor(ppq / perBar + 1e-6) + 1; }
 
     // Send at most a few changes to MPC's screen per block, taking turns.
@@ -252,8 +359,10 @@ private:
     int64_t noteLeft_ = 0;
     int shown_[kCells] = {};
     int turn_ = 0, serial_ = 0, was_[6] = {};
+    double wantA_ = 0, wantB_ = 0, wantFrom_ = 0;                    // the section as set, also when MPC does not loop it, in beats
+    int wasRange_[4] = {-1}, rangeSerial_ = 0, follow_ = 0;
     bool ask_ = false;
-    std::atomic<int> setA_{0}, setB_{0}, secA_{0}, secB_{0}, lead_{0};   // for the texts, read on MPC's screen thread
+    std::atomic<int> setA_{0}, setB_{0}, secA_{0}, secB_{0}, lead_{0}, rangeA_{0}, rangeB_{0}, rangeLead_{0}, perBeat_{4};   // for the texts, read on MPC's screen thread
 };
 
 MPC_PLUGIN_ENTRY(Takes)
