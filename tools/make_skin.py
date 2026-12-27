@@ -179,7 +179,8 @@ FIRST = "version (first)"
 def read_tui(path): return json.load(open(path), object_pairs_hook=lambda p: dict([(FIRST, p[0][1])] + p[1:] if [k for k, _ in p[:2]] == ["version"] * 2 else p))
 def write_tui(tui, path):
     text = json.dumps(tui, indent=1).replace('"%s"' % FIRST, '"version"').replace("ff19c6e0", "ffffffff")
-    assert text.count('"MenuOverlay"') and len(re.findall(r'"version": \d+,\s*"version"', text)) == len(re.findall(r'"type": "\w+Overlay"', text)), "an overlay lost a version key"
+    assert '"additionalData": "menu overlay"' not in text, "MPC opens its own menu empty for a VST2 plugin: use the knob pop-up"
+    assert len(re.findall(r'"version": \d+,\s*"version"', text)) == len(re.findall(r'"type": "\w+Overlay"', text)), "an overlay lost a version key"
     open(path, "w").write(text)
 
 def main():
