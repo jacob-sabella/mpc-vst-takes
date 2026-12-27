@@ -24,7 +24,7 @@ constexpr int kPlayFrames = kCells * 4 + 1, kLaneFrames = 4, kSliceFrames = 251;
 class Takes : public mpc::Plugin {
     static mpc::PluginInfo makeInfo() {
         mpc::PluginInfo i;
-        i.name = "Takes"; i.vendor = "jacob-sabella"; i.uniqueId = MPC_FOURCC('J', 's', 'T', 'k'); i.version = 100;
+        i.name = "Takes"; i.vendor = "jacob-sabella"; i.uniqueId = MPC_FOURCC('J', 's', 'T', 'k'); i.version = 10000;
         return i;
     }
     void fixed(mpc::Param p) { p.automatable = false; addParam(p); }   // MPC must not record these as automation

@@ -1,14 +1,14 @@
 # Build Takes and attach the zips to a DRAFT release with mpc-vst-plugins' shared workflow (its docs/RELEASING.md). Run it
 # from the Actions tab with the version in plugin.json; the tag is takes-vst-v<version>, made when the draft is published.
 # mpc-vst-plugins is pinned to ONE commit in both places below. Move both to its current main before every release.
-# Install the draft's zip on a device before publishing it, and mark 0.x.y as a prerelease.
+# Install the draft's zip on a device before publishing it.
 name: Release
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version, the same as in plugin.json, e.g. 0.1.0
+        description: Version, the same as in plugin.json, e.g. 1.0.0
         required: true
         type: string
       dry_run:
