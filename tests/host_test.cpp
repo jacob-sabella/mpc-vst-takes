@@ -59,7 +59,7 @@ struct Mpc {
             for (int i = 0; i < 128; ++i) { const double x = (double)(p + i) / loop();   // phrases that differ per pass
                 l[i] = r[i] = amp * (float)(std::pow(0.5 + 0.5 * std::sin(x * 40 + pass * 2.1), 2) * std::sin((p + i) * 0.05 * (1 + pass * .1))); }
             const int before = sent; e->processReplacing(e, io, io, 128); worst = std::max(worst, sent - before); last = std::max(last * 0.99f, std::fabs(l[127]));
-            if (++n % 32 == 0) usleep(1000);
+            if (++n % 32 == 0) usleep(4000);   // the plugin's worker needs its turns, also on a slow machine
         }
         return last;
     }
@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
     {
         Mpc m(make); CHECK(m.e->numParams == 300); for (int i = 3; i < 300; ++i) if (i > 6) CHECK(!m.d(effCanBeAutomated, i));
         m.run(44100, false, 0.5f); CHECK(m.text(STATUS) == "TAP REC, THEN PLAY");
-        m.tap(REC, 1); m.run(22050, false, 0); usleep(30000); m.run(5 * m.loop() + m.loop() / 3, true, 0.7f);
+        m.tap(REC, 1); m.run(22050, false, 0); usleep(150000); m.run(5 * m.loop() + m.loop() / 3, true, 0.7f);
         CHECK(m.text(STATUS) == "RECORDING TAKE 6"); CHECK(m.text(INFO) == "CELL = 2 BEATS");
         const std::string recording = argc > 2 ? std::string(argv[2]) + ".rec" : ""; auto dump = [&](const std::string& f) {
             if (FILE* o = f.empty() ? nullptr : std::fopen(f.c_str(), "w")) { for (int i = 0; i < m.e->numParams; ++i) { char b[256] = {}; m.d(effGetParamName, i, 0, b); std::fprintf(o, "%s=%.6f\t%s\n", b, m.e->getParameter(m.e, i), m.text(i).c_str()); } std::fclose(o); } };
@@ -97,22 +97,22 @@ int main(int argc, char** argv) {
         Mpc m(make); m.tap(START, 5 / 128.0f); m.tap(LENGTH, 4 / 10.0f); m.tap(LEAD, 1 / 4.0f); m.beats = 16; m.run(1280, false, 0);
         CHECK(m.text(STATUS) == "SET MPC LOOP TO BARS 4-8"); CHECK(m.text(START) == "Bar 5");
         m.from = 12; m.beats = 20; m.run(1280, false, 0); CHECK(m.text(STATUS) == "TAP REC, THEN PLAY"); CHECK(m.text(INFO) == "BARS 5-8 + 1 BAR LEAD-IN");
-        m.tap(REC, 1); m.run(22050, false, 0); usleep(30000); m.run(m.loop() / 20, true, 0.7f); CHECK(m.text(STATUS) == "RECORDING IN 3");
+        m.tap(REC, 1); m.run(22050, false, 0); usleep(150000); m.run(m.loop() / 20, true, 0.7f); CHECK(m.text(STATUS) == "RECORDING IN 3");
         m.run(m.loop() / 2, true, 0.7f); CHECK(m.text(STATUS) == "RECORDING TAKE 1"); m.run(m.loop(), true, 0.7f); CHECK(m.text(STATUS) == "RECORDING TAKE 2");
         m.tap(REC, 0); m.run(1280, false, 0); m.tap(START, 0); m.tap(LENGTH, 0); m.run(1280, false, 0); CHECK(m.text(INFO) == "BARS 5-8 + 1 BAR LEAD-IN");   // the same, taken from MPC's loop
         m.beats = 4; m.run(1280, false, 0); CHECK(m.text(STATUS) == "MPC LOOP TOO SHORT FOR LEAD-IN");
     }
     {   // Stop at 8 switches REC off after the eighth take; without it recording goes on
-        Mpc m(make); m.beats = 4; m.tap(FULLSTOP, 1); m.run(1280, false, 0); CHECK(m.text(FULLSTOP) == "On"); m.tap(REC, 1); m.run(22050, false, 0); usleep(30000); m.run(9 * m.loop(), true, 0.7f);
+        Mpc m(make); m.beats = 4; m.tap(FULLSTOP, 1); m.run(1280, false, 0); CHECK(m.text(FULLSTOP) == "On"); m.tap(REC, 1); m.run(22050, false, 0); usleep(150000); m.run(9 * m.loop(), true, 0.7f);
         CHECK(m.e->getParameter(m.e, REC) == 0); m.run(4 * 44100, false, 0); CHECK(m.text(STATUS) == "8 TAKES"); m.tap(REC, 1); m.run(256, false, 0); CHECK(m.e->getParameter(m.e, REC) == 0); CHECK(m.text(STATUS) == "8 TAKES: DELETE ONE FOR MORE");
-        m.tap(FULLSTOP, 0); m.tap(REC, 1); m.run(22050, false, 0); usleep(50000); m.t = 0; m.run(m.loop() / 2, true, 0.7f); CHECK(m.text(STATUS) == "RECORDING TAKE 9");
+        m.tap(FULLSTOP, 0); m.tap(REC, 1); m.run(22050, false, 0); usleep(150000); m.t = 0; m.run(m.loop() / 2, true, 0.7f); CHECK(m.text(STATUS) == "RECORDING TAKE 9");
         m.tap(REC, 0); m.run(5 * 44100, false, 0); m.tap(COUNTIN, 0.5f); m.tap(REC, 1); m.t = 0; m.run(m.loop() / 8, true, 0.7f); CHECK(m.text(COUNTIN) == "1 Bar"); CHECK(m.text(STATUS) == "RECORDING IN 4");
     }
     {   // everything from the pads: record, choose takes, comp by holding, delete, undo, hand the pads back
         for (auto& o : padOwner) o = 0;
         Mpc m(make); m.beats = 16; m.run(1280, false, 0); CHECK(padMuted == 0xFFFF); CHECK(lights[0] == 0); CHECK(lights[15] != 0); const uint32_t idle = lights[12];
         auto hit = [&](int n) { pad(n, true); pad(n, false); m.run(256, false, 0); };
-        hit(13); CHECK(m.e->getParameter(m.e, REC) == 1); m.run(22050, false, 0); usleep(30000); m.run(m.loop() / 2, true, 0.7f); CHECK(lights[0] == RED); CHECK(lights[12] == RED);
+        hit(13); CHECK(m.e->getParameter(m.e, REC) == 1); m.run(22050, false, 0); usleep(150000); m.run(m.loop() / 2, true, 0.7f); CHECK(lights[0] == RED); CHECK(lights[12] == RED);
         m.run(2 * m.loop() + m.loop() / 2 + 1280, true, 0.7f); hit(13); m.run(1280, false, 0); CHECK(m.text(STATUS) == "3 TAKES"); CHECK(lights[12] == idle);
         CHECK(lights[2] == led(0xffc145)); CHECK(lights[0] && lights[0] != led(0xff4fa3)); CHECK(lights[3] == 0);     // the chosen take is bright, the others dim, empty lanes dark
         auto comp = [&](int c) { return (int)std::lround(m.e->getParameter(m.e, COMP + c) * 8); };

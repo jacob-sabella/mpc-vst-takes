@@ -28,7 +28,7 @@ struct Rig {
             e.process(l.data(), r.data(), l.data(), r.data(), n, in);
             for (int i = 0; i < n; ++i) { if (std::fabs(l[i] - last) > jump) { jump = std::fabs(l[i] - last); jumpAt = t + i; } last = l[i]; out.push_back(l[i]); CHECK(l[i] == -r[i] || in.countBeats > 0); }
             t += n; frames -= n;
-            if (((paced += n) >= 4096)) { paced = 0; usleep(2500); }   // still ~35x real time, but the worker gets its turns
+            if (((paced += n) >= 4096)) { paced = 0; e.catchUp(); }    // far faster than real time, so wait for the worker
         }
     }
     void stop() { in.playing = false; quiet(); }
@@ -39,6 +39,7 @@ static bool near(float a, float b) { return std::fabs(a - b) < 1e-3f; }
 static auto level = [](int, int pass) { return 0.1f * (pass % 8 + 1); };      // pass n is a constant 0.1 * (n + 1)
 
 int main() {
+    Engine::pollUs = 300;
     char dir[] = "/tmp/takes-test-XXXXXX"; if (!mkdtemp(dir)) return 1; setenv("TAKES_DIR", dir, 1);
     { // three passes make three takes; the newest plays; cells comp; crossfades do not click
         Rig r; r.rec(true); r.run(3 * r.len() + 128, level); r.rec(false); r.run(128, level); CHECK(count(r.e) == 3);
@@ -108,7 +109,7 @@ int main() {
     { // a count-in with bars outside the section to play it in: no pass is skipped after the first
         Engine e; Input in; in.loopValid = true; in.bpm = 120; in.loopStart = 0; in.loopBeats = 4; in.cycleStart = 0; in.cycleBeats = 6; in.countBeats = 2; in.rec = true;
         const int per = 6 * 22050; float l[126], q[126]; for (int k = 0; k < 40; ++k) { std::memset(l, 0, sizeof l); e.process(l, l, q, q, 126, in); usleep(1000); }
-        in.playing = true; int64_t t = 0; for (; t < 3 * per + 4 * 22050 + 1000; t += 126) { for (float& v : l) v = 0.2f; in.ppq = (double)(t % per) / 22050; e.process(l, l, q, q, 126, in); if (t % 4032 == 0) usleep(2500); }
+        in.playing = true; int64_t t = 0; for (; t < 3 * per + 4 * 22050 + 1000; t += 126) { for (float& v : l) v = 0.2f; in.ppq = (double)(t % per) / 22050; e.process(l, l, q, q, 126, in); if (t % 4032 == 0) e.catchUp(); }
         CHECK(count(e) == 3); in.playing = false; e.process(l, l, q, q, 126, in);
     }
     { // monitoring: live while recording, comp on playback, live where there is no comp
@@ -124,7 +125,7 @@ int main() {
                 for (int k = 0; k < frames; k += 128) { for (int i = 0; i < 128; ++i) l[i] = r[i] = f((int)((t + i) % per), (int)((t + i) / per));
                     in.playing = play; in.ppq = (double)(t % per) / 22050; e.process(l, r, l, r, 128, in); if (play) t += 128;
                     for (float v : l) { out.push_back(v); }
-                    if (k % 4096 == 0) usleep(2500); } };
+                    if (k % 4096 == 0) e.catchUp(); } };
             auto src = [&](int p, int pass) { return p < lead ? 0.9f : p >= lead + sec ? 0.8f : 0.1f * (pass + 1) + 0.05f * (p - lead) / sec; };
             in.rec = true; go(4096, false, [](int, int) { return 0.0f; }); usleep(50000);
             go(lead / 2, true, src); int code, n; e.status(code, n); CHECK(code == StLead); CHECK(n == 1); CHECK(near(out.back(), 0.9f)); CHECK(count(e) == 0);

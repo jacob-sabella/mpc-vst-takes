@@ -629,17 +629,7 @@ bool Engine::step() {
     if (loading_ && !apply_) {
         std::lock_guard<std::mutex> g(mu_); if (!hasPending_) { loading_ = false; pending_.clear(); }
     }
-    for (auto& l : lanes_) {
-        const int s = l.st.load(std::memory_order_acquire);
-        if ((s == Full || s == Trash) && !l.saved && l.closed.load(std::memory_order_acquire)) {
-            l.saved = true;                                  // one try: a full drive must not stall recording
-            if (!writeLane(l)) say(StDiskError);
-            did = true;
-        }
-    }
-    bool open = false;                                       // the newest take is still getting its last few milliseconds
-    for (auto& l : lanes_) open |= l.st.load(std::memory_order_acquire) == Full && !l.closed.load(std::memory_order_acquire);
-    if (!open && saveReq_.exchange(false)) { if (!exportComp()) say(StDiskError); did = true; }
+    // The next take's memory comes first: a file can take longer than a pass on a slow drive.
     const int want = want_.load(std::memory_order_relaxed);
     if (want > 0) {
         int ready = 0; Lane* slot = nullptr; Lane* trash = nullptr;
@@ -658,14 +648,27 @@ bool Engine::step() {
             if (slot->st.load(std::memory_order_acquire) != Empty) return true;
             const size_t bytes = 8 * (size_t)want;
             float* b = availableMB() > (long)(bytes >> 20) + 200 ? (float*)std::malloc(bytes) : nullptr;
-            if (!b) { if (!lowMem_) say(StMemory); lowMem_ = true; return did; }
+            if (!b) { if (!lowMem_) say(StMemory); lowMem_ = true; } else {
             lowMem_ = false;
             std::memset(b, 0, bytes);                        // touch every page here, not on the audio thread
             slot->buf = b; slot->cap = want; slot->saved = false; slot->closed = false; slot->stored = false;
             { std::lock_guard<std::mutex> g(mu_); slot->file.clear(); }
             slot->st.store(Ready, std::memory_order_release); did = true;
+            }
         }
     } else for (auto& l : lanes_) { int e = Ready; if (l.st.compare_exchange_strong(e, Drop)) did = true; }
+    if (did) return true;
+    for (auto& l : lanes_) {
+        const int s = l.st.load(std::memory_order_acquire);
+        if ((s == Full || s == Trash) && !l.saved && l.closed.load(std::memory_order_acquire)) {
+            l.saved = true;                                  // one try: a full drive must not stall recording
+            if (!writeLane(l)) say(StDiskError);
+            did = true;
+        }
+    }
+    bool open = false;                                       // the newest take is still getting its last few milliseconds
+    for (auto& l : lanes_) open |= l.st.load(std::memory_order_acquire) == Full && !l.closed.load(std::memory_order_acquire);
+    if (!open && saveReq_.exchange(false)) { if (!exportComp()) say(StDiskError); did = true; }
     return did;
 }
 
@@ -674,10 +677,15 @@ void* Engine::workerEntry(void* self) { static_cast<Engine*>(self)->worker(); re
 void Engine::worker() {
     while (!quit_) {
         busy_ = true; const bool did = step(); busy_ = did;
-        if (!did) usleep(want_ > 0 || loading_ ? 5000 : 10000);
+        if (!did) { ++rounds_; usleep(want_ > 0 || loading_ ? pollUs.load() : 2 * pollUs); }
     }
     for (auto& l : lanes_)                                   // takes finished just before the plugin was removed
         if (l.st == Full && !l.saved && l.closed) { l.saved = true; writeLane(l); }
+}
+
+void Engine::catchUp() const {
+    const unsigned r = rounds_;
+    for (int i = 0; i < 20000 && rounds_ - r < 2; ++i) usleep(100);
 }
 
 bool Engine::idle() {

@@ -94,6 +94,8 @@ public:
     std::string saveState();                       // UI thread
     void loadState(const std::string& s);          // UI thread
     bool idle();                                   // tests: the worker has nothing left to do
+    void catchUp() const;                          // tests: waits until the worker has looked again and found nothing to do
+    static inline std::atomic<int> pollUs{5000};   // how often the worker looks; tests run faster than real time
 
     const Lane& lane(int l) const { return lanes_[l]; }
     std::string lastExport();
@@ -159,6 +161,7 @@ private:
 
     std::atomic<int> want_{0};                     // frames the next take needs; 0 = not recording
     std::atomic<bool> saveReq_{false}, flush_{false}, apply_{false}, quit_{false}, busy_{false}, loading_{false};
+    std::atomic<unsigned> rounds_{0};              // times the worker found nothing to do
     std::atomic<int> note_{0}, noteNo_{0};         // last message from the worker (a Status)
     int noteSeen_ = 0; int64_t noteAt_ = 0;
     std::atomic<int> noteSerial_{0};

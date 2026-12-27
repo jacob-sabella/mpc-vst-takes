@@ -5,6 +5,6 @@ set -e
 cd "$(dirname "$0")"
 SDK=${MPC_SDK:-$PWD/vendor/mpc-plugin-builder-sdk}
 PYTHON=${PYTHON:-python3}
-"$PYTHON" "$SDK/tools/build.py" . --target native --no-ui --no-validate > /dev/null
+"$PYTHON" "$SDK/tools/build.py" . --target native --no-ui --no-validate
 "$PYTHON" tools/make_skin.py "$SDK" build/params.json
 "$PYTHON" "$SDK/tools/build.py" . "$@"
