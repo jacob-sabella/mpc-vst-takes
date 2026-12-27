@@ -1,0 +1,51 @@
+name: CI
+
+# Every push and pull request: the engine tests (plain, ASan+UBSan, TSan), the plugin built for x86 and driven through the
+# VST2 ABI, and checks that the parameter order, the version and the committed skin are right. build.yml makes the device
+# build; release.yml runs this workflow before it packages anything.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    # Pull requests from forks don't run: only pushes, branches of this repository and release.yml do.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    name: Linux (host)
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Install Pillow and zig
+        run: python3 -m pip install --quiet -r tools/requirements.txt
+
+      - name: Engine tests (plain, ASan+UBSan, TSan)
+        run: |
+          sudo sysctl -q vm.mmap_rnd_bits=28     # more randomness than this stops TSan from starting
+          tests/run.sh
+
+      - name: Host build
+        run: ZIG=$(command -v python3) ./build.sh --target native --no-validate
+
+      - name: Parameter order and version
+        run: python3 scripts/check_params.py
+
+      - name: Committed skin is up to date
+        run: python3 scripts/check_skin.py
+
+      - name: Host test (the built plugin through the VST2 ABI)
+        run: tests/host.sh

@@ -1,0 +1,14 @@
+version: 2
+updates:
+  # Only the workflows: the MPC Plugin SDK (vendor/), mpc-vst-plugins (release.yml) and tools/requirements.txt are pinned
+  # on purpose and moved by hand.
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    groups:
+      actions:
+        patterns:
+          - "*"

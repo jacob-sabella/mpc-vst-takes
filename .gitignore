@@ -1,0 +1,30 @@
+# Build output
+build/
+dist/
+*.o
+*.so
+*.zip
+
+# Takes and comps recorded while testing
+*.wav
+
+# Keys and env files
+*.pem
+*.key
+.env
+.env.*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editors, OS and tooling
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+.claude/
+*.log

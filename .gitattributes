@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.png binary
+*.zip binary
+# Written by tools/make_skin.py: collapsed in GitHub diffs and left out of the language stats.
+skins/** linguist-generated

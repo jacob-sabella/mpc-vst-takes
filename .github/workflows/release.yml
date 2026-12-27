@@ -1,0 +1,49 @@
+# Build Takes and attach the zips to a DRAFT release with mpc-vst-plugins' shared workflow (its docs/RELEASING.md). Run it
+# from the Actions tab with the version in plugin.json; the tag is takes-vst-v<version>, made when the draft is published.
+# mpc-vst-plugins is pinned to ONE commit in both places below. Move both to its current main before every release.
+# Install the draft's zip on a device before publishing it, and mark 0.x.y as a prerelease.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, the same as in plugin.json, e.g. 0.1.0
+        required: true
+        type: string
+      dry_run:
+        description: Build and package only (zips as run artifacts, no draft release)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The version matches plugin.json
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          have=$(python3 -c 'import json; print(json.load(open("plugin.json"))["version"])')
+          [ "$VERSION" = "$have" ] || { echo "::error::plugin.json says $have, not $VERSION"; exit 1; }
+
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  vst:
+    needs: [version, test]
+    uses: open-mpc/mpc-vst-plugins/.github/workflows/vst-release.yml@30693e386f07b4805c1d74560bddd75d45ba79ba
+    permissions: { contents: write }
+    with:
+      tag: takes-vst-v${{ inputs.version }}
+      version: ${{ inputs.version }}
+      tools_ref: 30693e386f07b4805c1d74560bddd75d45ba79ba
+      sdk_project: .
+      about: "Loop recording with take lanes for Akai MPC: every pass of the loop is kept, and you tap the best parts together."
+      plugin_id: takes
+      license: MIT
+      dry_run: ${{ inputs.dry_run }}

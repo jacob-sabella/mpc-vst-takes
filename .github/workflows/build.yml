@@ -1,0 +1,49 @@
+name: Build
+
+# Device build on every push to main: both ARM binaries, the skin and plugin.json in Akai's plugin folder layout, checked
+# with the SDK's validator and scripts/check_binary.sh, as a downloadable artifact. Releases are made by release.yml.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    name: armv7 + aarch64 (MPC OS)
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Install Pillow and zig
+        run: python3 -m pip install --quiet -r tools/requirements.txt
+
+      - name: Build and validate
+        run: ZIG=$(command -v python3) ./build.sh
+
+      - name: Check the binaries
+        run: scripts/check_binary.sh build/*/VST/*.so
+
+      - name: Stage payload
+        run: |
+          mkdir -p dist
+          cp -r build/*" - VST - "* dist/
+          cp README.md LICENSE dist/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: takes-mpc
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

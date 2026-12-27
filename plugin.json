@@ -1,0 +1,15 @@
+{
+  "name": "Takes",
+  "manufacturer": "jacob-sabella",
+  "version": "0.1.0",
+  "format": "vst2",
+  "kind": "effect",
+  "uid": "JsTk",
+  "numInputs": 2,
+  "numOutputs": 2,
+  "category": "Effect",
+  "file32": "VST/takes-arm32.so",
+  "file64": "VST/takes-arm64.so",
+  "description": "Loop recording with take lanes: every pass is kept, and you tap the best parts together.",
+  "license": "MIT"
+}
