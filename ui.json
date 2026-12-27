@@ -4,14 +4,14 @@
     { "name": "SETUP",
       "controls": [
         { "param": "Start Bar", "widget": "knob" },
-        { "param": "Length", "widget": "knob", "overlay": "knob" },
-        { "param": "Lead-In", "widget": "knob", "overlay": "knob" },
-        { "param": "Count-In", "widget": "knob", "overlay": "knob" },
-        { "param": "Monitor", "widget": "knob", "overlay": "knob" },
+        { "param": "Length", "widget": "knob" },
+        { "param": "Lead-In", "widget": "knob" },
+        { "param": "Count-In", "widget": "switch" },
+        { "param": "Monitor", "widget": "switch" },
         { "param": "Comp Level", "widget": "knob" },
         { "param": "Nudge", "widget": "knob" },
         { "param": "Skip Below", "widget": "knob" },
-        { "param": "Stop at 8", "widget": "knob", "overlay": "knob" }
+        { "param": "Stop at 8", "widget": "switch" }
       ] }
   ]
 }

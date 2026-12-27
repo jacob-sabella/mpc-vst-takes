@@ -190,6 +190,8 @@ def main():
     background(); slice_strip().save(OUT + "/wave.png"); lane_strip().save(OUT + "/lane.png")
     knob = Image.open(OUT + "/knob_uni.png").convert("RGBA"); r, g, b, a = knob.split()      # the SDK kit's cyan arc, in white for any theme
     v = ImageChops.lighter(ImageChops.lighter(r, g), b); Image.merge("RGBA", (v, v, v, a)).save(OUT + "/knob_uni.png")
+    for name in ("seg3_on.png", "toggle_on.png"):                                             # and its cyan buttons, in grey dark enough for white text
+        im = Image.open(OUT + "/" + name).convert("RGBA"); g = im.convert("L").point(lambda v: v * 3 // 4); Image.merge("RGBA", (g, g, g, im.getchannel("A"))).save(OUT + "/" + name)
     playhead_strip().save(OUT + "/playhead.png")
     hit = Image.new("RGBA", (CW, RH)); ImageDraw.Draw(hit).line([0, 2, 0, IH + 1], fill=(255, 255, 255, 34)); hit.save(OUT + "/hit_cell.png")   # a faint line where you can cut
     Image.new("RGBA", (104, IH)).save(OUT + "/hit_lane.png")
