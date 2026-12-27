@@ -10,9 +10,9 @@ don't use up tracks.
 
 ![The lanes page](docs/lanes.png)
 
-**Status: 1.0.0.** I have used recording a guitar, the lanes and cells, DELETE, UNDO, CLEAR, SAVE COMP, a 2-bar lead-in, the colour
-themes and the pads on an MPC Key 37 (MPC OS 3.11). These pass the offline tests but have not been tried on a device yet: Count-In,
-Stop at 8, replacing the oldest take, waiting for the next loop start, and reloading a saved project. No other MPC has been tested.
+**Status: 1.0.0.** Tested on an MPC Key 37 (MPC OS 3.11): recording a guitar and a synth, the lanes and cells, SAVE COMP, a 2-bar
+lead-in, a 1-bar Count-In, Stop at 8, replacing the oldest take, starting in the middle of a loop, reloading a saved project, the
+colour themes and the pads. No other MPC has been tested.
 The pictures here are drawn by the SDK's preview tool.
 
 ## Using it
