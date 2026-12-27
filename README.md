@@ -10,10 +10,10 @@ don't use up tracks.
 
 ![The lanes page](docs/lanes.png)
 
-**Status: 1.1.0, not released yet.** The LOOP page and frames are new and have only passed the offline tests. Version 1.0.0 was
-tested on an MPC Key 37 (MPC OS 3.11): recording a guitar and a synth, the lanes and cells, SAVE COMP, a 2-bar lead-in, a 1-bar
-Count-In, stopping at 8 takes, replacing the oldest take, starting in the middle of a loop, reloading a saved project, the colour
-themes and the pads. No other MPC has been tested.
+**Status: 1.1.0.** Tested on an MPC Key 37 (MPC OS 3.11): recording a guitar and a synth, the lanes and cells, two frames and a comp
+from both, the LOOP page with a lead-in and a count-in, starting in the middle of a loop, SAVE COMP, reloading a saved project, the
+colour themes and the pads. Only the offline tests cover more than two frames and the pad for the next frame. No other MPC has been
+tested.
 The pictures here are drawn by the SDK's preview tool.
 
 ## Using it
