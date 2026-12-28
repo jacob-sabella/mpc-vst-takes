@@ -89,7 +89,8 @@ def button(text, w, h, on, dot=False):
     d.text((x, h / 2), text, font=f, fill=ink, anchor="lm")
     return im
 
-GUIDE_FRAMES, GH = 2 * THEMES * LANES + 2, 44
+GUIDE_FRAMES, GH = 2 * THEMES * LANES + 2, 42       # MPC can draw a picture taller than 16384 px wrongly
+assert GH * GUIDE_FRAMES <= 16384
 def guide_strip():
     """The comp, cell by cell, in the colour of the take's lane: bright when that take is on screen, dark when it is in another frame."""
     im = Image.new("RGB", (CW, GH * GUIDE_FRAMES), (14, 14, 20)); d = ImageDraw.Draw(im)
@@ -141,7 +142,7 @@ def lanes_page():
         arrow(50, 54, key == "prev").save("%s/%s.png" % (OUT, key)); c.append(press({"prev": "Previous frame", "next": "Next frame"}[key], key + ".png", key + ".png", P[key], 1, 1, x, 96, 50, 54))
     guide_strip().save(OUT + "/guide.png"); Image.new("RGBA", (CW, GH)).save(OUT + "/hit_guide.png")
     for k in range(CELLS):
-        c.append(strip("Guide %d" % (k + 1), "guide.png", GUIDE_FRAMES, P["guide1"] + k, X0 + k * CW, 106, CW, GH))
+        c.append(strip("Guide %d" % (k + 1), "guide.png", GUIDE_FRAMES, P["guide1"] + k, X0 + k * CW, 107, CW, GH))
         c.append(label("Guide %d frame" % (k + 1), P["guide1"] + k, 28.0, TEXT, "horizontallyCentred", X0 + k * CW, 115, CW, 35, style="Bold"))
         c.append(press("Guide %d tap" % (k + 1), "hit_guide.png", "hit_guide.png", P["guidetap"], k + 1, CELLS + 1, X0 + k * CW, 104, CW, 50))
     for l in range(LANES):
