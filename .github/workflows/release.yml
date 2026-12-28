@@ -36,7 +36,7 @@ jobs:
 
   vst:
     needs: [version, test]
-    uses: open-mpc/mpc-vst-plugins/.github/workflows/vst-release.yml@30693e386f07b4805c1d74560bddd75d45ba79ba
+    uses: open-mpc/mpc-vst-plugins/.github/workflows/vst-release.yml@0392e96923174c07aeb02b41219b67d1f6982886
     permissions: { contents: write }
     with:
       tag: takes-vst-v${{ inputs.version }}
