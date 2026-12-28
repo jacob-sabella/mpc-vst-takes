@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
+#include <sys/wait.h>
 #include <map>
 #include <string>
 #include <unistd.h>
@@ -164,5 +165,8 @@ int main(int argc, char** argv) {
         CHECK(f.text(FRAME) == "FRAME 2/2"); CHECK(lights[14] != 0); pad(15, true); pad(15, false); f.run(256, false, 0); CHECK(f.text(FRAME) == "FRAME 1/2"); pad(15, true); pad(15, false); f.run(256, false, 0); CHECK(f.text(FRAME) == "FRAME 2/2");
     }
     CHECK(worst <= 32); if (std::system((std::string("ls -R '") + dir + "' | head -12; rm -rf '" + dir + "'").c_str())) {}
+    dlclose(so); std::fflush(stdout);                            // MPC unloads the plugin and then exits: nothing may be left behind
+    const pid_t pid = fork(); if (pid == 0) std::exit(0);
+    int st = 0; waitpid(pid, &st, 0); CHECK(pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0);
     std::printf("host test: %d failed, at most %d screen updates in a block\n", fails, worst); return fails != 0;
 }

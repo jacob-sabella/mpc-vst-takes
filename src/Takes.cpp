@@ -10,6 +10,14 @@
 
 using namespace takes;
 
+#ifdef __linux__
+// Zig links the device builds without the start files that run a library's exit handlers when it is unloaded. One left behind
+// makes MPC jump into the unloaded plugin when it exits, which New Project does on MPC OS 3.11. Harmless when run twice.
+extern "C" void __cxa_finalize(void*);
+extern "C" __attribute__((visibility("hidden"))) void* __dso_handle;
+__attribute__((destructor)) static void runExitHandlers() { __cxa_finalize(&__dso_handle); }
+#endif
+
 constexpr int kBarsShown = 16, kPages = 8, kMaxBars = 32, kMaxLead = 4;    // the LOOP page: bars on screen, screens
 
 // Parameter order is shared with tools/make_skin.py. Never reorder: MPC addresses parameters by index (params.lock).
