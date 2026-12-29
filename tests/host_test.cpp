@@ -14,11 +14,11 @@
 #include <string>
 #include <unistd.h>
 #include <vector>
-static VstTimeInfo ti; static std::map<int, float> screen; static int sent = 0, worst = 0, fails = 0;
-static VstIntPtr host(AEffect*, VstInt32 op, VstInt32 i, VstIntPtr, void*, float v) {
+static VstTimeInfo ti; static std::map<int, float> screen; static int sent = 0, worst = 0, fails = 0; static bool showing = true;
+static VstIntPtr host(AEffect* e, VstInt32 op, VstInt32 i, VstIntPtr, void*, float v) {
     if (op == audioMasterVersion) return 2400;
     if (op == audioMasterGetTime) return (VstIntPtr)&ti;
-    if (op == audioMasterAutomate) { screen[i] = v; ++sent; }
+    if (op == audioMasterAutomate) { screen[i] = v; ++sent; if (showing && e) { char b[256]; e->dispatcher(e, effGetParamDisplay, i, 0, b, 0); } }   // MPC asks for the text only while the plugin's screen shows
     return 0;
 }
 #define CHECK(c) do { if (!(c)) { ++fails; std::printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
@@ -160,6 +160,11 @@ int main(int argc, char** argv) {
             CHECK(two.e->getParameter(two.e, PADS) == 1); CHECK(m.e->getParameter(m.e, PADS) == 0); CHECK(padOwner[0] != 0); }     // the last one asked has them
         m.tap(PADS, 1); m.run(256, false, 0); CHECK(padMuted == 0xFFFF); hit(16); m.run(256, false, 0); CHECK(padMuted == 0); CHECK(padOwner[3] == 0); CHECK(m.e->getParameter(m.e, PADS) == 0);
         hit(13); CHECK(m.e->getParameter(m.e, REC) == 0);
+        m.tap(PADS, 1); m.run(256, false, 0); CHECK(padMuted == 0xFFFF); CHECK(lights[15] != 0);                  // another screen shows: MPC has the pads, PADS stays on
+        showing = false; m.run(44100, false, 0); CHECK(padMuted == 0); CHECK(padOwner[0] == 0); CHECK(lights[15] == 0); CHECK(m.e->getParameter(m.e, PADS) == 1);
+        hit(13); CHECK(m.e->getParameter(m.e, REC) == 0);
+        showing = true; m.run(11025 + 256, false, 0); CHECK(padMuted == 0xFFFF); CHECK(lights[15] != 0); hit(13); CHECK(m.e->getParameter(m.e, REC) == 1); hit(13);
+        m.tap(PADS, 0); m.run(256, false, 0); CHECK(padOwner[0] == 0);
         for (auto& o : padOwner) o = 0;
         Mpc f(make); f.beats = 4; f.tap(REC, 1); f.run(22050, false, 0); usleep(150000); f.run(9 * f.loop() + 1280, true, 0.7f); f.tap(REC, 0); f.run(256, false, 0); f.tap(PADS, 0); f.run(256, false, 0); f.tap(PADS, 1); f.run(256, false, 0);
         CHECK(f.text(FRAME) == "FRAME 2/2"); CHECK(lights[14] != 0); pad(15, true); pad(15, false); f.run(256, false, 0); CHECK(f.text(FRAME) == "FRAME 1/2"); pad(15, true); pad(15, false); f.run(256, false, 0); CHECK(f.text(FRAME) == "FRAME 2/2");

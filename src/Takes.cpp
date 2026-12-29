@@ -7,6 +7,10 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#ifdef __linux__
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 
 using namespace takes;
 
@@ -37,7 +41,7 @@ constexpr int kPlayFrames = kCells * 4 + 1, kLaneFrames = 4, kSliceFrames = 251,
 class Takes : public mpc::Plugin {
     static mpc::PluginInfo makeInfo() {
         mpc::PluginInfo i;
-        i.name = "Takes"; i.vendor = "jacob-sabella"; i.uniqueId = MPC_FOURCC('J', 's', 'T', 'k'); i.version = 10101;
+        i.name = "Takes"; i.vendor = "jacob-sabella"; i.uniqueId = MPC_FOURCC('J', 's', 'T', 'k'); i.version = 10102;
         return i;
     }
     void fixed(mpc::Param p) { p.automatable = false; addParam(p); }   // MPC must not record these as automation
@@ -154,6 +158,7 @@ public:
     }
 
     bool formatValue(int i, float v, std::string& out) override {
+        if (onScreenThread()) asked_.store(true, std::memory_order_relaxed);
         char b[64];
         const float plain = v;
         if (i == pLevel) { if (plain <= -59.9f) out = "Off"; else { std::snprintf(b, sizeof b, "%.1f dB", plain); out = b; } return true; }
@@ -258,6 +263,28 @@ private:
 
     void say(Pads::Note n) { note_ = n; noteLeft_ = (int64_t)(3 * sr_); }
 
+    // MPC never says whether the plugin's screen is showing. But told that a value changed, its screen thread asks for the
+    // value's text only while the screen shows, so the status is announced four times a second and a missing answer means the
+    // screen is gone. Other threads ask too (the Commander addin reads every text), so only MPC's first thread counts.
+    static bool onScreenThread() {
+#ifdef __linux__
+        static thread_local const bool first = syscall(SYS_gettid) == getpid();
+        return first;
+#else
+        return true;
+#endif
+    }
+    bool screenShowing(int frames, bool on) {                     // audio thread
+        if (!on) { askLeft_ = 0; unanswered_ = 0; asked_.store(false, std::memory_order_relaxed); return onScreen_ = false; }
+        if (asked_.exchange(false, std::memory_order_relaxed)) { onScreen_ = true; unanswered_ = 0; }
+        if ((askLeft_ -= frames) > 0) return onScreen_;
+        askLeft_ = (int64_t)(sr_ / 4);
+        if (++unanswered_ > 2) onScreen_ = false;
+        notifyHostParameterChanged(pStatus);
+        if (asked_.exchange(false, std::memory_order_relaxed)) { onScreen_ = true; unanswered_ = 0; }   // a host that answers at once
+        return onScreen_;
+    }
+
     void controlPads(int frames) {
         if (noteLeft_ > 0) noteLeft_ -= frames;
         bool on = getBool(pPads);
@@ -266,7 +293,8 @@ private:
         else if (on && (asked || pads_.free())) pads_.take();
         else if (on && !pads_.mine()) on = false;                 // another Takes has them now
         fresh_ = false; padsOn_ = on;
-        const Pads::Actions a = pads_.run(e_, on, getBool(pRec), frames, sr_, getInt(pTheme));
+        // PADS stays on while another screen shows, but MPC has its pads and their colours back until Takes shows again.
+        const Pads::Actions a = pads_.run(e_, screenShowing(frames, on) && on, getBool(pRec), frames, sr_, getInt(pTheme));
         if (a.rec) put(pRec, getBool(pRec) ? 0.0f : 1.0f);
         if (a.save) e_.saveComp();
         if (a.note) say(a.note);
@@ -399,7 +427,9 @@ private:
     Engine e_;
     Pads pads_;
     double sr_ = 44100;
-    bool fresh_ = true, padsOn_ = false;
+    bool fresh_ = true, padsOn_ = false, onScreen_ = false;
+    std::atomic<bool> asked_{false};                                 // MPC's screen thread asked for a text
+    int64_t askLeft_ = 0; int unanswered_ = 0;
     int note_ = 0;
     int64_t noteLeft_ = 0;
     int shown_[kCells] = {};

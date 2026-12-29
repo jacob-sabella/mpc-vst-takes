@@ -36,12 +36,12 @@ jobs:
 
   vst:
     needs: [version, test]
-    uses: open-mpc/mpc-vst-plugins/.github/workflows/vst-release.yml@0392e96923174c07aeb02b41219b67d1f6982886
+    uses: open-mpc/mpc-vst-plugins/.github/workflows/vst-release.yml@6d9208d5da1b6ac3b7d56ffd5dc1759e4e49941a
     permissions: { contents: write }
     with:
       tag: takes-vst-v${{ inputs.version }}
       version: ${{ inputs.version }}
-      tools_ref: 0392e96923174c07aeb02b41219b67d1f6982886
+      tools_ref: 6d9208d5da1b6ac3b7d56ffd5dc1759e4e49941a
       sdk_project: .
       about: "Loop recording with take lanes for Akai MPC: every pass of the loop is kept, and you tap the best parts together."
       plugin_id: takes

@@ -10,7 +10,8 @@ don't use up tracks.
 
 ![The lanes page](docs/lanes.png)
 
-**Status: 1.1.1.** Tested on an MPC Key 37 (MPC OS 3.11): opening a project from 1.1.0, recording, both frames, a colour theme change,
+**Status: 1.1.2.** Takes now has the pads only while its screen is showing. That was tried on an MPC Key 37 (MPC OS 3.11) and nothing
+else of 1.1.2 was. 1.1.1 was tested there: opening a project from 1.1.0, recording, both frames, a colour theme change,
 SAVE COMP, saving and reloading, and New Project. 1.1.0 was tested there with a guitar and a synth, a comp from two frames, the LOOP page
 with a lead-in and a count-in, starting in the middle of a loop, and the pads. Only the offline tests cover more than two frames and the
 pad for the next frame. No other MPC has been tested.
@@ -93,7 +94,8 @@ the project. The colours are in one table, `src/themes.h`.
 
 Takes can also run from the 16 pads, lit in the theme's colours. This needs the MPC Pads addin 0.2.0 or later, which is not
 published yet. Without it, everything works from the screen. The **PADS** page shows this map, and its button hands the pads back to
-MPC or takes them again. The pads play no sounds while Takes has them.
+MPC or takes them again. The pads play no sounds while Takes has them. Takes only has them while its screen is showing: on any other
+screen the pads and their colours are MPC's again, and they come back to Takes when you return to it.
 
 | | | | |
 |---|---|---|---|
